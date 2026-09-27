@@ -1,236 +1,337 @@
 # Operations and Troubleshooting
 
-## 1. Troubleshooting order
+## 1. Diagnose by layer
 
-Do not start an incident by restarting every container. Diagnose by layer:
+Do not begin an incident by restarting every container. Preserve evidence and separate independent failure domains.
+
+Recommended order:
 
 ```text
-1. Is business traffic actually unavailable?
-2. Nginx / Web readiness
+1. Is public/business traffic actually unavailable?
+2. Nginx / Web liveness and readiness
 3. MySQL / Redis
-4. Node relationships and heartbeats
-5. Storage / Compute / Backup state
-6. Updater / release state
-7. External dependencies such as GitHub
+4. Master/Follower relationship and heartbeat
+5. Storage / Backup state
+6. Managed-media mutation/recovery state
+7. Updater / release convergence
+8. External dependencies such as GitHub
 ```
 
-These dimensions are intentionally independent. A GitHub release-verification failure does not imply playback failure, and a Backup failure does not imply that Storage is unavailable.
+A GitHub release-verification problem does not imply playback failure. A Backup failure does not imply heartbeat or Storage failure.
 
-## 2. Fast health check
+## 2. Fast host check
 
 ```bash
 docker compose ps
 ```
 
 ```bash
-curl -fsS http://127.0.0.1/health/live
-curl -fsS http://127.0.0.1/health/ready
+curl -fsS http://127.0.0.1/health/live && echo
+curl -fsS http://127.0.0.1/health/ready && echo
 ```
 
-Use the real HTTPS hostname in production.
+Use the real HTTPS hostname for a production fixed-role node.
 
 Recent logs:
 
 ```bash
-docker compose logs --tail=200 web
-docker compose logs --tail=200 nginx
-docker compose logs --tail=200 updater
-docker compose logs --tail=200 mysql
-docker compose logs --tail=200 redis
+docker compose logs --tail=300 web
+docker compose logs --tail=300 nginx
+docker compose logs --tail=300 updater
+docker compose logs --tail=300 mysql
+docker compose logs --tail=300 redis
 ```
 
-## 3. Business works but the release page reports an error
-
-Separate business/data-plane health from external release-verification health.
-
-When GitHub REST is rate limited:
-
-- the current Master/Follower business service can continue;
-- already-running versions are unaffected;
-- new upgrades fail closed;
-- Admin reports GitHub verification as unavailable/rate limited;
-- the Updater itself may still be healthy.
-
-### Check GitHub API rate limit from the Web container
+## 3. Capture evidence before changing state
 
 ```bash
-docker compose exec -T web python - <<'PY'
-import httpx
-import time
-
-url = "https://api.github.com/repos/wongyiuming/FrontierCloud/branches/main"
-with httpx.Client(
-    trust_env=False,
-    timeout=httpx.Timeout(5, connect=3),
-    headers={
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "FrontierCloud-release-control",
-    },
-) as client:
-    response = client.get(url)
-
-print("HTTP:", response.status_code)
-for name in (
-    "x-ratelimit-limit",
-    "x-ratelimit-remaining",
-    "x-ratelimit-used",
-    "x-ratelimit-reset",
-):
-    print(name + ":", response.headers.get(name))
-reset = response.headers.get("x-ratelimit-reset")
-if reset:
-    print("reset in:", max(0, int(reset) - int(time.time())), "seconds")
-print(response.text[:1000])
-PY
+date -Is
+docker compose ps
+git rev-parse HEAD
+git branch --show-current
+git status --short
 ```
 
-If the result is:
+Save key logs before applying a fix:
+
+```bash
+docker compose logs --tail=500 web > /tmp/frontier-web.log
+docker compose logs --tail=500 updater > /tmp/frontier-updater.log
+docker compose logs --tail=500 nginx > /tmp/frontier-nginx.log
+```
+
+## 4. Fixed-role TLS problems
+
+Symptoms can include startup refusal, pairing/control failures, or repeated relationship failure while Standalone HTTP would otherwise work.
+
+Check:
+
+- `TLS_ENABLED=true`;
+- `SERVER_NAME` matches the certificate;
+- certificate and key paths exist;
+- DNS resolves to the intended endpoint;
+- the certificate chain is valid from the peer;
+- no proxy/firewall is replacing or breaking TLS.
+
+Fixed Master/Follower roles intentionally fail closed. Do not work around a certificate problem by downgrading the cluster control plane to HTTP.
+
+## 5. Follower appears Offline
+
+Inspect:
+
+1. relationship state;
+2. `last_heartbeat` freshness;
+3. RTT;
+4. consecutive failure/recovery counters;
+5. peer endpoint/DNS/routing/firewall;
+6. Follower Web readiness;
+7. certificate trust;
+8. peer version/protocol summary.
+
+One high RTT sample is not enough to classify a node as offline. Heartbeat freshness and repeated failures matter more.
+
+## 6. Desired is saved but not effective
+
+A resource configuration endpoint returning success means the Master persisted desired state. It does not prove the Follower applied it.
+
+If Desired != Observed, check:
+
+- Follower online state;
+- the next authenticated control heartbeat;
+- relationship/TLS validity;
+- peer version/protocol compatibility;
+- whether the requested transition is blocked by a durable safety condition.
+
+For example, Direct/Relay transport switching can be blocked while upload reservations exist.
+
+## 7. Storage capacity looks wrong
+
+Use the correct dimensions:
 
 ```text
-HTTP: 403
-x-ratelimit-remaining: 0
+physical used / physical total
+FrontierCloud used / allocated
+reserved bytes
+health / writable
 ```
 
-then the GitHub API quota is exhausted; this is not equivalent to general connectivity to `github.com` being down.
+Do not interpret logical allocation as filesystem free space.
 
-For production, configure a least-privilege read-only token on the Master:
+Master Local physical facts are observed live from the media filesystem. Follower physical observations come from current heartbeat/control summaries.
+
+## 8. Upload rejected despite apparent free space
+
+Possible causes:
+
+- site type was not explicitly selected;
+- no member of the selected `direct` / `relay` type is currently ready;
+- logical allocation is exhausted;
+- `reserved_bytes` consume the remaining logical space;
+- physical free space is insufficient;
+- the member is unhealthy/offline;
+- `writable=false`;
+- a path lease already exists;
+- an old reserved upload has not yet converged/expired;
+- the same logical path is still `pending_delete`.
+
+The Admin user selects a **site type**, not a concrete Follower. If one Direct member is full but another eligible Direct member is ready, placement can choose the other member automatically.
+
+## 9. Old upload blocks a path
+
+Completed upload sessions should not keep a path lease. Expired reserved sessions are cleanup candidates. Pending remote storage cleanup may still block immediate reuse.
+
+Do not manually delete uniqueness/path-locator rows unless performing deliberate data recovery. Let the upload reconciliation and cleanup path converge first.
+
+## 10. Folder rename fails
+
+Controlled folder rename is intentionally strict.
+
+Check:
+
+- source path is a supported real `music` / `vido` folder;
+- the new name stays under the same parent;
+- no active upload exists in source/target scope;
+- no affected media remains pending deletion;
+- no real target media/path collision exists;
+- every required storage member is reachable;
+- no concurrent exclusive mutation is active.
+
+A previously deleted name is allowed to be reused if only stale directory metadata remains. If rename still reports a collision, verify there is not real active media, a pending delete, an upload reservation, or a physical target directory.
+
+Cross-member rename rollback is reverse-order. If a later member or metadata commit fails, already moved members should be moved back.
+
+## 11. Managed delete appears stuck
+
+Managed delete is not `rm`.
+
+Inspect:
+
+- `global_media_objects.state`;
+- pending-delete rows;
+- storage member health/relationship;
+- remote delete retry logs;
+- local recovery/quarantine state;
+- whether the remote object is already missing and only metadata convergence remains.
+
+Do not use direct `rm -rf` to clear pending-delete or recovery state. That can make the catalog and filesystem diverge further.
+
+## 12. Visibility looks inconsistent
+
+An item can be directly hidden or effectively hidden by an ancestor.
+
+If Admin says an item is hidden by its parent, unhiding the child alone cannot make it public. Change the ancestor visibility through the supported Admin path.
+
+If the public catalog appears stale after a successful visibility/path/priority mutation, first force browser revalidation/cache refresh; the server-side Redis catalog uses generation invalidation and TTL recovery.
+
+## 13. Directory priority does not appear to apply
+
+Public category/subcategory order is:
+
+```text
+directory priority descending -> name
+```
+
+Directory priority is separate from file/media priority.
+
+After a successful priority update, the relevant catalog generation should be invalidated. A cache hit should not trigger a fresh MySQL sort query.
+
+## 14. Lyrics folder is missing from Admin
+
+Supported hierarchy is exactly:
+
+```text
+lyrics/<file>.lrc
+lyrics/<category>/<file>.lrc
+lyrics/<category>/<subdir>/<file>.lrc
+```
+
+Anything deeper is outside the supported managed hierarchy.
+
+Accepted upload should register the lyric as a managed object before the API reports success. If a file was manually copied into `data/media/lyrics`, do not assume it is equivalent to a managed upload.
+
+## 15. `lyrics/default.lrc` behavior
+
+`lyrics/default.lrc` is internal fallback content.
+
+Expected behavior:
+
+- playback may use it when no user lyric is selected;
+- Admin lyric trees/search/counts do not show/count it;
+- a fallback relation does not make a track appear manually linked;
+- it is generated/repaired at runtime;
+- it should not be Git-tracked under `data/`.
+
+If the file is missing, runtime code should recreate/repair it rather than requiring a repository checkout to carry it.
+
+## 16. Same-name lyric auto-link did not link a track
+
+Auto-link is intentionally conservative.
+
+Check:
+
+- music and lyric stems match exactly;
+- paths stay within supported hierarchy;
+- more than one lyric candidate did not create ambiguity;
+- the track does not already have an explicit non-default user relation.
+
+Auto-link must not overwrite an explicit user choice, even if that lyric file is temporarily unavailable.
+
+## 17. Lyric relation folder counts seem wrong
+
+The left lyric and right music directory entries show recursive supported-file counts.
+
+- lyric side excludes `lyrics/default.lrc`;
+- music side counts supported audio files within the relation-browser scope;
+- unsupported/deeper hierarchy or hidden internal fallback content should not inflate the user count.
+
+## 18. Backup failed but node is still Online
+
+That can be correct.
+
+Heartbeat and Backup are independent failure domains. A successful heartbeat remains successful even when an asynchronous Backup attempt later fails.
+
+Inspect Backup separately:
+
+- enabled/effective state;
+- last successful recovery point;
+- latest attempt/result;
+- checksum;
+- size/chunk count;
+- current receiving/failed/complete state;
+- Web/Nginx logs for `/internal/v1/backup/`.
+
+## 19. Backup stuck in `receiving`
+
+Historical builds could fail after `backup/begin` if encoded chunk requests exceeded the generic Nginx request-size limit.
+
+Current builds use a dedicated internal Backup location sized for the application's bounded chunk envelope and a longer control timeout.
+
+For a stale generation:
+
+- verify both nodes are current enough to support abort cleanup;
+- inspect the latest attempt and chunk state;
+- allow the next attempt to best-effort abort/clean stale receiving state;
+- do not delete chunk rows blindly unless doing deliberate disaster recovery.
+
+## 20. GitHub release verification is rate-limited
+
+Business traffic can remain healthy while release verification is unavailable.
+
+When GitHub REST returns 403/429 with exhausted quota:
+
+- current running services stay up;
+- existing cluster status remains observable;
+- new upgrade authorization fails closed;
+- rollback may still rely on local updater history;
+- the verifier enters backoff instead of repeatedly hammering GitHub;
+- last-known-good evidence is display-only.
+
+A production Master can use a least-privilege read-only token:
 
 ```dotenv
 GITHUB_API_TOKEN=...
 ```
 
-## 4. Follower is Offline
+## 21. System Release Management version display
 
-Check:
+The version summary is semantic rather than always showing `current -> target`.
 
-1. `last_heartbeat` freshness;
-2. RTT;
-3. consecutive failures;
-4. HTTPS certificate validity;
-5. configured peer endpoint;
-6. Follower Web health;
-7. DNS, routing, and firewall between nodes.
-
-One high RTT sample is not enough to classify a node as offline. Heartbeat freshness and repeated failures matter more.
-
-## 5. A toggle is enabled but not effective
-
-Inspect Desired and Observed state.
-
-Common causes:
-
-- Follower is offline;
-- the next control heartbeat has not completed yet;
-- the Follower rejected the configuration;
-- version/protocol mismatch;
-- TLS or relationship state is invalid.
-
-"Configuration saved" must not be interpreted as "Follower applied it".
-
-## 6. Storage troubleshooting
-
-Important fields:
+Converged example:
 
 ```text
-storage_enabled
-health
-writable
-allocated_bytes
-used_bytes
-reserved_bytes
-physical_free_bytes
+<sha> · 已与 main HEAD 一致
 ```
 
-### Logical space exists but upload is rejected
+Pending upgrade example:
 
-Possible causes:
+```text
+当前 <sha> -> 待发布 <sha>
+```
 
-- insufficient physical free space;
-- reservations already consume the remaining allowance;
-- unhealthy node;
-- `writable=false`;
-- member state changed after the placement decision was prepared.
+If both SHAs are the same, an arrow transition should not be interpreted as meaningful deployment work.
 
-### Catalog size differs from filesystem usage
+## 22. Cluster versions differ
 
-`SUM(global_media_objects.size_bytes)` and a member's reported `used_bytes` do not need to be identical.
+A successful Master replacement does not prove all Followers converged.
 
-If the gap is unexpectedly large, inspect:
+For each Follower verify:
 
-- in-progress uploads;
-- pending delete;
-- recovery/quarantine data;
-- manually-added files;
-- stale temporary data.
+```text
+reachable == true
+release_branch == main
+current_sha == target_sha
+state compatible with successful completion
+```
 
-## 7. Compute troubleshooting
+Mixed versions may intentionally keep maintenance enabled. Do not turn maintenance off first and investigate later.
 
-Inspect:
-
-- `worker_slots`;
-- running count;
-- queued count;
-- available slots;
-- CPU;
-- available memory;
-- capabilities;
-- `attempts`;
-- lease expiration.
-
-### Why did this node not receive a job?
-
-Check:
-
-1. Compute is enabled and effective;
-2. capability matches the job;
-3. a slot is available;
-4. the job is not pinned to another member;
-5. another capable Follower did not lease it first;
-6. the job is not already completed/failed.
-
-Ordinary shared jobs currently use capability + FIFO semantics, not "lowest CPU wins" scoring.
-
-## 8. Backup troubleshooting
-
-Inspect:
-
-- Enabled / Effective;
-- `last_success`;
-- most recent attempt/result;
-- generation;
-- checksum;
-- recovery-point count;
-- next planned attempt.
-
-A transient `pending`-like state must not override the durable meaning of a known successful recovery point. Use `last_success` and concrete recovery-point metadata as the primary evidence.
-
-After a failed attempt, current logic retries on a shorter failure interval rather than waiting for the full normal backup period.
-
-## 9. MySQL startup / schema problems
-
-### Database Generation is behind the application
-
-The application should migrate the initialized database generation-by-generation.
-
-### Migration fails
-
-Startup fails closed and the generation marker does not advance. Fix the underlying problem and restart; idempotent migration logic allows the same generation to be retried safely.
-
-### Database Generation is newer than the application
-
-An older application is reading a database upgraded by newer code. FrontierCloud rejects startup and does not attempt automatic schema downgrade.
-
-### Non-empty database has no FrontierCloud schema marker
-
-FrontierCloud does not guess an unknown historical schema and run blind `ALTER` statements. Determine the database origin before attempting recovery/adoption.
-
-## 10. Updater is stuck
+## 23. Updater is stuck or failed
 
 ```bash
-docker compose logs --tail=300 updater
+docker compose logs --tail=500 updater
 ```
 
-Inspect release fields such as:
+Inspect:
 
 ```text
 state
@@ -241,34 +342,39 @@ previous_sha
 detail
 ```
 
-If maintenance mode is active, first determine whether a release is still running or has failed. Do not delete the maintenance-state volume to hide the symptom.
+Typical phases include validation, build, replacement, distribution, and complete.
 
-## 11. Cluster versions differ
+Rollback uses the previous Web-managed SHA; it is not an automatic database-schema downgrade.
 
-A successful Master replacement does not prove full cluster convergence.
+## 24. MySQL migration problems
 
-For every Follower confirm:
+### Database generation behind application
 
-```text
-reachable == true
-release_branch == main
-current_sha == target_sha
-state is compatible with successful/idle completion
-```
+The app should migrate one registered generation at a time.
 
-If only part of the cluster upgrades, maintenance mode is a safety boundary. Do not restore public traffic first and investigate version drift later.
+### Migration fails
 
-## 12. Delete/recovery problems
+Startup fails closed and the generation marker does not advance. Fix the root cause and restart. Migrations are designed to be idempotent/resumable.
 
-Managed deletion has database-journal and recovery semantics.
+### Database newer than application
 
-Do not use direct `rm -rf` to clear pending delete/recovery state.
+Startup is rejected. FrontierCloud does not automatically downgrade schema.
 
-If recovery blocks mutations, inspect Web logs and database state, and verify that MySQL and `./data` belong to the same recovery point. When necessary, restore a consistent set of database, file data, and secrets.
+### Non-empty database has no FrontierCloud marker
 
-## 13. Backup strategy
+Do not guess an unknown historical schema. Determine the origin/recovery point before attempting adoption.
 
-At minimum, production recovery must cover:
+## 25. Browser UI still shows old behavior
+
+FrontierCloud uses content-hashed/static integrity URLs for many Admin modules, but browser/runtime caches can still matter during aggressive iteration.
+
+Rapidly click the first half of the home logo five times to force the project UI cache refresh path, or use a clean browser session when validating a newly deployed UI.
+
+Always verify the running cluster SHA before concluding that a code fix did not deploy.
+
+## 26. Recovery asset set
+
+At minimum, production recovery should preserve together:
 
 ```text
 MySQL
@@ -276,28 +382,16 @@ MySQL
 runtime_secrets
 ```
 
-Treat them as one recovery asset set. Restoring only the database or only files can create catalog/filesystem drift.
+Restoring only one component can create catalog/filesystem/credential drift.
 
-## 14. Incident evidence collection
+## 27. Commands that are not routine fixes
 
-Capture evidence before changing configuration:
-
-```bash
-date -Is
-docker compose ps
-docker compose logs --tail=300 web > /tmp/frontier-web.log
-docker compose logs --tail=300 updater > /tmp/frontier-updater.log
-docker compose logs --tail=300 nginx > /tmp/frontier-nginx.log
-```
-
-For schema/database incidents:
+Do not use these casually:
 
 ```bash
-docker compose exec -T mysql sh -lc '
-MYSQL_PWD="$(cat /run/frontiercloud-secrets/mysql_password)";
-export MYSQL_PWD;
-mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT * FROM frontiercloud_schema; SELECT * FROM frontiercloud_schema_migrations ORDER BY generation;"
-'
+docker compose down --volumes
+rm -rf data/*
+docker system prune -a --volumes
 ```
 
-Preserve the incident state before applying a fix.
+Do not directly `mv`/`rm` managed media, mutate Schema Generation, or force-rewrite `dev`/`main` as a troubleshooting shortcut.

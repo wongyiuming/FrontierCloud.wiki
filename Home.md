@@ -1,34 +1,45 @@
 # FrontierCloud Wiki
 
-FrontierCloud is a self-hosted media browsing, playback, karaoke, resource-node, and administration system. FastAPI provides the business and control plane, the browser UI uses native JavaScript, and Docker Compose runs the Web/API, Nginx, MySQL, Redis, Updater, and STUN services.
+FrontierCloud is a self-hosted media browsing, playback, karaoke, cluster-storage, backup, and administration system. FastAPI provides the business/control plane, native browser JavaScript provides the UI, and Docker Compose runs Web/API, Nginx, MySQL, Redis, Updater, and STUN.
 
-This Wiki is written for two audiences:
-
-- **Operators**: deployment, node onboarding, storage distribution, Compute, Backup, releases, rollback, and troubleshooting.
-- **Engineers**: data models, cluster boundaries, schema migrations, release rules, CI, and code-level constraints.
+This Wiki documents the **current implementation**, not aspirational architecture. The project has changed quickly, so treat repository code, `ARCHITECTURE.md`, `CONTRIBUTING.md`, and exact-SHA CI as the final authority when a page and code disagree.
 
 ## Documentation map
 
-- [Architecture](Architecture.md)
-- [Deployment and Configuration](Deployment-and-Configuration.md)
-- [Cluster and Resource Model](Cluster-and-Resource-Model.md)
-- [Media Catalog and Storage Placement](Media-and-Storage.md)
-- [Operations and Troubleshooting](Operations-and-Troubleshooting.md)
-- [Release, Rollback, and Database Migrations](Release-and-Database-Migrations.md)
-- [Engineering and CI](Engineering-and-CI.md)
-- [Bash / SQL Command Reference](Command-Reference.md)
+- [Architecture](Architecture)
+- [Deployment and Configuration](Deployment-and-Configuration)
+- [Cluster and Resource Model](Cluster-and-Resource-Model)
+- [Media Catalog and Storage Placement](Media-and-Storage)
+- [Operations and Troubleshooting](Operations-and-Troubleshooting)
+- [Release, Rollback, and Database Migrations](Release-and-Database-Migrations)
+- [Engineering and CI](Engineering-and-CI)
+- [Bash / SQL Command Reference](Command-Reference)
 
-## Core principles
+## Current architecture in one page
 
-### The Master is the only business authority
+### One business Master
 
-A FrontierCloud cluster has one business Master. The Master owns the global media catalog, business database, lyric relationships, playback facts, users, audits, and cluster-control state.
+A FrontierCloud cluster has one business Master. The Master owns:
 
-Followers do not own an independent business catalog. A Follower is a resource node and may independently provide Storage, Compute, Backup, or any combination of them.
+- the global media catalog;
+- lyrics and lyric relations;
+- playback facts and sorting preferences;
+- karaoke user/recording business state;
+- Admin audit facts;
+- node configuration authority;
+- release coordination.
+
+Followers are resource nodes. They may provide Storage and/or Backup plus authenticated health/control/data-plane services. They are not secondary business sites.
+
+**Compute Worker is retired.** Historical compatibility tables may remain, but Worker slots, scheduling, job leasing, and product UI are not active features.
+
+### Standalone remains a full single-node mode
+
+A fresh node starts as Standalone. HTTP remains valid for Standalone. Fixing a node as Master or Follower requires certificate-verified HTTPS; a fixed role fails closed if its TLS requirements later disappear.
 
 ### The global media catalog is authoritative
 
-The relation between a media path and its physical storage node is stored by the Master rather than inferred by scanning file systems.
+The Master records each managed media object's stable identity, logical path, current storage owner, object identity, lifecycle state, and transport. Ownership is not inferred by scanning every Follower filesystem.
 
 ```text
 global_media_objects.storage_member_id
@@ -39,72 +50,110 @@ cluster_storage_members.member_id
                 +-- relationship_id --> node_relationships
 ```
 
-For every managed media object, the system can answer:
+One logical path identifies one complete object on one storage member. FrontierCloud is not a cross-node chunking filesystem.
 
-- its stable `media_id`;
-- its logical path;
-- which Storage Member owns the placement;
-- which Follower that member represents;
-- the current storage-node health;
-- whether access is Local, Direct, or Relay.
+### Uploads choose a site type, not a concrete Follower
 
-### Desired state and observed state are different
+The Admin upload selector starts empty. The operator chooses:
 
-A resource toggle saved on the Master is only desired state. It is considered effective only after the Follower receives and reports the applied state through the control heartbeat. Storage, Compute, and Backup UI/API semantics must preserve this distinction.
+- `primary` — Master Local / Local transport;
+- `direct` — an eligible Direct Follower;
+- `relay` — an eligible Relay Follower.
+
+For Direct/Relay, FrontierCloud chooses among ready members of that type. Selection prefers lower `(used + reserved) / allocated` pressure and then more available bytes, while respecting health, writable state, logical allocation, reservations, and real physical capacity.
+
+### Managed path mutations are transactional
+
+Folder rename, upload reservation, delete, hide/unhide, and priority changes participate in one mutation-fence model. Folder rename is deliberately narrow: same parent only, real `music`/`vido` directories only, full metadata update, cross-member rollback on failure, and no guessing around active uploads/pending deletes/offline required Followers.
+
+The current mutation fence is process-local, so **production Web must run one ASGI worker**. Multi-worker/horizontal Web execution is unsupported until this lock becomes database/distributed and gains cross-process regressions.
+
+### Lyrics are Master-owned business content
+
+Supported hierarchy:
+
+```text
+lyrics/<file>.lrc
+lyrics/<category>/<file>.lrc
+lyrics/<category>/<subdir>/<file>.lrc
+```
+
+Two directories below `lyrics` is the maximum. Upload, validation, Admin tree/search, download/delete collection, catalog, and relation management enforce the same boundary.
+
+`lyrics/default.lrc` is an internal playback fallback. It is generated/repaired at runtime and excluded from user-visible Admin trees, search, counts, and business lyric-relation counts.
+
+Folder upload preserves supported relative structure. Same-name auto-link matches exact stems, prefers the same relative album path, reports ambiguity rather than guessing, and never overwrites an explicit user-managed lyric relation.
+
+### Backup is recovery, not HA
+
+Backup is asynchronous and independent from heartbeat health. A failed Backup attempt does not turn a successful heartbeat into an offline node. Backup stores bounded, chunked Master business-recovery artifacts with integrity metadata on enabled Backup Followers.
+
+Backup is not live SQL replication, HA storage, automatic Master election, or automatic failover.
 
 ### Releases fail closed
 
-A new release must pass release verification. If GitHub or CI verification is temporarily unavailable, the running service continues, but a new upgrade is not authorized.
+The repository has exactly two canonical branches:
 
-### Existing databases upgrade in place
+```text
+dev   implementation + complete CI authority
+main  reviewed release history
+```
 
-FrontierCloud uses versioned Schema Generations. Existing initialized databases advance through explicit migrations instead of requiring an empty database whenever a table or column changes.
+No feature/fix/release/temporary branches are allowed. The only PR into `main` is same-repository `dev -> main`. After merge, `dev` must be fast-forwarded to the resulting `main` merge commit before further work.
 
-## Main runtime components
+A `main` target is publishable only when the release verifier can prove merged `dev -> main` provenance, successful exact promoted `dev` push CI, and identical reviewed `dev` / `main` trees. Temporary GitHub verification failure keeps the running service available but disables new upgrade authorization.
 
-| Component | Purpose |
-| --- | --- |
-| Nginx | HTTP/HTTPS entry point, static resources, proxying, maintenance mode, and edge enforcement |
-| Web | FastAPI business API, Admin, cluster control, catalog, and media logic |
-| MySQL | Business facts, global catalog, node relationships, jobs, audits, migration history |
-| Redis | Runtime cache and coordination data |
-| Updater | Local build/replace, upgrade, rollback, and cluster release coordination |
-| STUN / Coturn | STUN service required by WebRTC observation |
+## Current Admin domains
+
+The final Admin module order is intentional and regression-tested:
+
+1. Media management
+2. Media sorting policy
+3. Lyric relations
+4. Karaoke users
+5. IP security
+6. WebRTC network relations
+7. Nodes
+8. Site access state
+9. System release management
+10. Admin Key
+11. Brand Logo
 
 ## Important terms
 
 **Standalone**  
-A node that has not been fixed as a Master or Follower.
+Single-node full-business mode before a fixed cluster role is chosen.
 
 **Master**  
-The single business node and cluster-control authority.
+The single business authority and cluster-control authority.
 
 **Follower**  
-A resource node. It is not a second public business site.
+A resource node paired to one Master.
 
 **Storage Member**  
-A member that may hold media objects, including Master Local and enabled Storage Followers.
-
-**Compute Slot**  
-The maximum number of Worker tasks that a Follower may execute concurrently.
-
-**Backup Member**  
-A Follower that stores Master business recovery artifacts. Backup is not an online database replica or automatic failover mechanism.
-
-**Generation**  
-The formal version of the database schema.
+Master Local or an enabled Storage Follower that may own complete media objects.
 
 **Placement**  
-The relation between a media object and the Storage Member that physically owns it.
+The authoritative relation between a logical media object and the storage member that owns its bytes.
+
+**Site Type**  
+Admin upload intent: `primary`, `direct`, or `relay`. It is not a concrete member ID.
+
+**Desired / Observed**  
+Saved configuration versus state actually confirmed by a Follower.
+
+**Backup Recovery Point**  
+A bounded Master business-recovery artifact, not an online replica.
+
+**Schema Generation**  
+The formal version of the FrontierCloud MySQL schema.
 
 ## Where to start
 
-For deployment, read [Deployment and Configuration](Deployment-and-Configuration.md).
-
-To answer "which node actually stores this file?", read [Media Catalog and Storage Placement](Media-and-Storage.md).
-
-For node health, Compute, and Backup, read [Cluster and Resource Model](Cluster-and-Resource-Model.md).
-
-Before a release, read [Release, Rollback, and Database Migrations](Release-and-Database-Migrations.md).
-
-For incidents, start with [Operations and Troubleshooting](Operations-and-Troubleshooting.md) and [Bash / SQL Command Reference](Command-Reference.md).
+- New deployment: [Deployment and Configuration](Deployment-and-Configuration)
+- Roles, heartbeat, Storage, Backup: [Cluster and Resource Model](Cluster-and-Resource-Model)
+- Media placement, upload, rename, delete, lyrics: [Media Catalog and Storage Placement](Media-and-Storage)
+- Incident diagnosis: [Operations and Troubleshooting](Operations-and-Troubleshooting)
+- Releases and migrations: [Release, Rollback, and Database Migrations](Release-and-Database-Migrations)
+- Contribution rules and CI: [Engineering and CI](Engineering-and-CI)
+- Ready-to-run diagnostics: [Bash / SQL Command Reference](Command-Reference)

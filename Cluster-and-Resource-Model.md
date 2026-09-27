@@ -2,7 +2,7 @@
 
 ## 1. Node roles
 
-FrontierCloud nodes may be:
+FrontierCloud nodes can be:
 
 - `Standalone`
 - `Master`
@@ -10,32 +10,40 @@ FrontierCloud nodes may be:
 
 ### Standalone
 
-The default state before a node is fixed into a production cluster role.
+The default single-node full-business mode. It owns its local business state and media without cluster relationships. HTTP is supported.
 
 ### Master
 
-The single business authority. It owns:
+The single business authority in a cluster. It owns:
 
-- business APIs;
-- the global media catalog;
-- node configuration authority;
-- Storage/Compute/Backup scheduling facts;
+- public business APIs/pages;
+- the global media catalog and placement truth;
+- lyric files and lyric relations;
+- playback and sorting business facts;
+- karaoke user/recording business state;
+- node desired configuration;
 - release coordination;
-- business database and audit state.
+- Admin audit state.
 
 ### Follower
 
-A resource node that may independently enable:
+A resource node paired to one Master. A Follower may independently provide:
 
 - Storage;
-- Compute;
-- Backup.
+- Backup;
+- authenticated health/metrics;
+- signed Direct/Relay data-plane operations;
+- authenticated node-control operations.
 
-The capabilities are independent and do not have to be enabled together.
+Followers are not alternate business authorities.
+
+### Compute Worker is retired
+
+Compute Worker is no longer a product/runtime capability. Historical `cluster_compute_members` / `cluster_worker_jobs` data may remain for compatibility and backup safety, but Admin must not expose Compute configuration, the runtime must not lease Worker jobs, and new engineering work must not treat those tables as active product state.
 
 ## 2. Relationships
 
-Node relationships are stored in `node_relationships`.
+Relationships are stored in `node_relationships`.
 
 Important fields include:
 
@@ -56,63 +64,54 @@ protocol
 summary
 ```
 
-From the Master perspective, a Follower relation is normally downstream. From the Follower perspective, the Master relation is upstream.
+From the Master, a Follower relation is downstream. From the Follower, the Master relation is upstream.
+
+Fixed Master/Follower relationships require certificate-verified HTTPS.
 
 ## 3. Heartbeats
 
-Heartbeats synchronize and report:
+Heartbeats report and synchronize control-plane state such as:
 
-- online state;
+- relation health;
 - RTT;
-- consecutive failures;
-- recovery count;
+- consecutive failures and recoveries;
 - observed Storage state;
-- observed Compute state;
 - observed Backup state;
-- host resource metrics;
-- runtime summaries.
+- host/physical capacity observations;
+- runtime summaries;
+- peer release version/protocol information.
 
-Admin UI values such as current/average/minimum/maximum RTT are meant to distinguish one recent measurement from a time-window view.
+Heartbeat success is independent from Backup work. A Backup failure after a successful heartbeat does **not** retroactively mark the node offline. Backup executes asynchronously so it cannot block the next health loop.
 
 ## 4. Desired vs observed state
 
-A setting stored by the Master is desired state.
-
-For example:
+A setting accepted by the Master is desired state. It is not effective until the Follower confirms the observed state.
 
 ```text
-Compute = enabled
-worker_slots = 4
+Admin saves desired config
+        |
+        v
+Master persists desired state
+        |
+        v
+Follower receives authenticated control state
+        |
+        v
+Follower reports observed state
+        |
+        v
+Desired == Observed -> effective
 ```
 
-means only that the Master accepted and stored the configuration.
+If the Follower is offline, the correct UI meaning is "saved but not yet confirmed/effective".
 
-The configuration becomes effective after the Follower receives it and reports the observed state through control heartbeats.
+Do not use an HTTP 200 from the configuration endpoint as proof that the remote Follower applied the change.
 
-```text
-configuration saved
-       |
-       v
-waiting for Follower confirmation
-       |
-       v
-Desired == Observed
-       |
-       v
-effective
-```
+## 5. Storage members
 
-If the Follower is offline, the correct state is "saved but not yet confirmed/effective". HTTP success from the configuration endpoint is not proof that the remote node applied it.
+Storage members are represented by `cluster_storage_members`.
 
-## 5. Storage
-
-Storage member table:
-
-```text
-cluster_storage_members
-```
-
-Important fields:
+Important persisted/derived facts include:
 
 ```text
 member_id
@@ -129,193 +128,168 @@ writable
 updated_at
 ```
 
+Live summaries additionally expose current physical total capacity.
+
+### Master Local
+
+Master Local is the `primary` site type and uses Local transport.
+
+### Follower Storage
+
+A Follower Storage member uses Direct or Relay transport.
+
+Direct/Relay mode switching is blocked while relevant upload reservations exist, because an in-flight upload must not change transport meaning halfway through its transaction.
+
+## 6. Capacity model
+
+Capacity has separate physical and logical meanings.
+
+### Physical total / physical free
+
+Real underlying filesystem facts. Master Local reads them live from the media filesystem. Followers report current physical observations through authenticated heartbeat/control state.
+
 ### allocated_bytes
 
-Logical capacity that FrontierCloud is allowed to use.
+Logical capacity FrontierCloud is allowed to use on that member.
 
 ### used_bytes
 
-Reported capacity already consumed.
+Current FrontierCloud project usage tracked for that member.
 
 ### reserved_bytes
 
-Capacity reserved by in-progress operations but not necessarily represented by active catalog objects yet.
-
-### physical_free_bytes
-
-Actual free capacity from the underlying filesystem.
+Capacity durably reserved by in-progress uploads. It prevents concurrent sessions from all observing and consuming the same apparent free space.
 
 ### writable
 
-Whether new placements are currently allowed.
+Whether new placements are currently safe.
 
-Placement decisions must respect health, writable state, logical availability, reservations, and physical free space.
-
-## 6. Compute
-
-Compute member table:
+Admin intentionally shows:
 
 ```text
-cluster_compute_members
+physical used / all
+used / allocated
 ```
 
-Important fields:
+Do not collapse these into one percentage.
+
+## 7. Upload placement by site type
+
+The Admin upload selector starts empty. The user chooses a site type:
 
 ```text
-member_id
-enabled
-worker_slots
-available_slots
-cpu_percent
-memory_available_bytes
-capabilities
-updated_at
+primary
+direct
+relay
 ```
 
-### worker_slots
+For `primary`, placement is Master Local.
 
-Maximum concurrent Worker tasks allowed on the Follower.
+For `direct` / `relay`, the user does not name a concrete member. FrontierCloud chooses among all members of the selected type that are:
 
-Example:
+- storage-enabled;
+- online/healthy;
+- writable;
+- large enough logically and physically.
 
-```text
-worker_slots = 4
-running = 2
-```
+Placement prefers:
 
-means two slots are still available in principle.
+1. lower `(used + reserved) / allocated` pressure;
+2. more available bytes as a tie-breaker.
 
-### Worker jobs
+Member selection plus durable reservation is serialized by the storage write lock so concurrent uploads see current `reserved_bytes`.
 
-Jobs are stored in:
+## 8. Storage transport vs business object
 
-```text
-cluster_worker_jobs
-```
+`Local`, `Direct`, and `Relay` are access/transfer choices, not different business objects.
 
-with fields such as:
+The same global media object remains identified by its stable `media_id` and logical `media_path`; transport and storage owner determine how its bytes are reached.
 
-```text
-job_id
-job_type
-media_id
-member_id
-payload
-result
-state
-lease_token_hash
-lease_expires_at
-attempts
-created_at
-updated_at
-```
+Historical media does not need migration when the Admin site-type UI changes. Existing owner/member/transport fields remain source of truth.
 
-Current job types include work such as media hashing, probing, and metadata-related tasks.
+## 9. Backup members
 
-### Why a job was assigned to a Follower
+Backup configuration is independent from Storage configuration.
 
-Two primary reasons are recorded:
+A Backup Follower stores Master business-recovery artifacts, not live MySQL replicas.
 
-**Pinned**  
-The job explicitly identifies a member and is only eligible for that Follower.
+Important operator facts include:
 
-**Capability + FIFO**  
-The job is shared. Capable Followers compete for the lease, and queue order determines which job is offered first.
+- desired enabled state;
+- observed/effective state;
+- last successful backup;
+- latest attempt/result;
+- recovery-point size;
+- checksum/integrity result;
+- generation/recovery-point identity;
+- recovery-point count.
 
-This is not currently a Kubernetes/Nomad-style CPU/memory scoring scheduler. CPU and memory are observable, but ordinary placement is not described as a weighted scorer.
+Concrete recovery data uses business-backup metadata/chunk tables.
 
-## 7. Worker lease semantics
+## 10. Backup transfer model
 
-Jobs are leased rather than simply popped from a queue.
+Backup construction and transfer are bounded and chunked. Large business state is not treated as one unbounded in-memory HTTP message.
 
-```text
-queued
-  |
-  v
-leased / running
-  |
-  v
-completed
-```
+The internal Backup route has a dedicated Nginx request-size boundary large enough for the encoded application chunk. Control requests use a longer timeout than ordinary small control operations.
 
-If a worker disappears, a lease may expire and the job can be retried. `attempts` helps expose repeated execution attempts.
+Interrupted receiving generations are best-effort aborted/cleaned before or after failed attempts where supported so a stale `receiving` state does not live forever.
 
-## 8. Backup
+Backup failure does not make heartbeat unhealthy.
 
-Backup member table:
-
-```text
-cluster_backup_members
-```
-
-Important fields:
-
-```text
-member_id
-enabled
-generation
-last_success
-lag_seconds
-checksum
-state
-updated_at
-```
-
-Concrete recovery-point metadata and chunks are stored in:
-
-```text
-cluster_business_backups
-cluster_business_backup_chunks
-```
-
-Operator-facing Backup state should emphasize:
-
-- enabled and effective status;
-- last successful backup time;
-- most recent attempt/result;
-- latest recovery-point size;
-- checksum;
-- recovery-point count;
-- next planned attempt.
-
-### generation
-
-The generation is primarily a machine identity for a recovery point. It belongs in technical detail, while operators usually need last-success time and result first.
-
-### What Backup is not
+## 11. What Backup is not
 
 Backup is not:
 
 - MySQL Group Replication;
-- live primary/replica SQL replication;
+- live SQL primary/replica;
 - automatic Master election;
-- automatic failover.
+- automatic failover;
+- an online replica of every media object.
 
-It is a verifiable business recovery artifact.
+It is a verifiable business-recovery artifact.
 
-## 9. Evaluating node health
+## 12. Protected node operations
 
-Use this order rather than looking at a single green toggle:
+Revoke and reinitialize are destructive control actions.
+
+FrontierCloud rejects them when the node still owns protected resources such as:
+
+- active media placements;
+- pending-delete media;
+- recordings or other durable protected objects.
+
+Resolve ownership through supported application workflows first. Do not remove database rows or bytes manually to bypass this protection.
+
+Storage allocation also cannot be reduced below current protected use.
+
+## 13. Resource health and release health are separate
+
+A node can be healthy for heartbeat/Storage/Backup but still run an older release. Conversely, every node can be on the same SHA while the most recent Backup attempt failed.
+
+Admin intentionally keeps these dimensions separate.
+
+A useful health evaluation order is:
 
 ```text
-1. Relationship is active
-2. Heartbeat is recent
-3. RTT/failure counters are reasonable
-4. Desired equals Observed
-5. Storage/Compute/Backup execution results are healthy
-6. Node release version matches the intended cluster target
+1. Relationship active
+2. Heartbeat recent
+3. RTT/failure counters reasonable
+4. Desired == Observed for configured resources
+5. Storage/Backup execution facts healthy
+6. Node release SHA matches intended cluster target
 ```
 
-## 10. Revoke and reinitialize
+## 14. Cluster release convergence
 
-These are destructive control operations.
+A successful Master replacement does not prove cluster convergence.
 
-If a node still owns active media, pending-delete data, recordings, or other protected resources, FrontierCloud should reject revoke/reinitialize rather than leave catalog references pointing to a missing node.
+For each Follower verify:
 
-Move or remove protected placements through supported workflows before revoking a relationship.
+```text
+reachable == true
+release_branch == main
+current_sha == target_sha
+release state compatible with successful completion
+```
 
-## 11. Release state is a separate dimension
-
-A Follower may have healthy Storage, Compute, and Backup but still run an older release. Conversely, every node may be on the same SHA while Backup is currently failing.
-
-The Admin UI intentionally keeps resource health and release convergence separate.
+Maintenance mode may intentionally remain active while the cluster is on mixed versions or release convergence failed. Do not force it off before understanding the version split.

@@ -1,83 +1,178 @@
 # Release, Rollback, and Database Migrations
 
-## 1. Branch and release workflow
+## 1. Canonical branch topology
 
-The repository's normal workflow is:
+FrontierCloud has exactly two canonical branches:
 
 ```text
-dev
- |
- v
-full CI
- |
- v
-dev -> main PR
- |
- v
-manual review / merge
- |
- v
-main
- |
- v
-production release verification
+dev   implementation + complete CI authority
+main  reviewed release history
 ```
 
-Do not create additional feature/fix branches without explicit maintainer approval.
+Repository policy is strict:
 
-`main` is the production release authority. `dev` is the continuous development and validation branch.
+- do not create feature/fix/release/temporary branches;
+- all engineering changes go directly to the existing `dev`;
+- the only valid PR into `main` is same-repository `dev -> main`;
+- never force-rewrite `dev` or `main`;
+- after a release PR is merged, fast-forward `dev` to the resulting `main` merge commit before further work.
 
-## 2. Why main HEAD alone is not enough
+The no-new-branch rule is an architecture constraint, not a preference.
 
-A commit appearing on `main` is not sufficient proof that it passed the accepted development path.
+## 2. Normal release path
 
-FrontierCloud release verification requires:
+```text
+dev change
+   |
+   v
+exact dev push CI
+   |
+   v
+same-repository dev -> main PR
+   |
+   v
+manual review / merge
+   |
+   v
+main release history
+   |
+   v
+runtime release verifier
+   |
+   v
+Admin starts upgrade
+   |
+   v
+Master build/replace
+   |
+   v
+Follower distribution
+   |
+   v
+cluster convergence
+```
 
-1. the exact current `main` HEAD is associated with exactly one merged same-repository `dev -> main` PR;
-2. the source PR head SHA has an exact `dev` push CI run;
-3. that CI run completed successfully;
-4. the PR head tree equals the current `main` HEAD tree;
+Engineering complete, merged to `main`, and deployed/converged are three different states.
+
+## 3. Why `main` HEAD alone is not enough
+
+A commit being present on `main` is not sufficient proof that it followed the accepted development path.
+
+The release verifier requires:
+
+1. current `main` HEAD is associated with the accepted merged same-repository `dev -> main` PR;
+2. the promoted source `dev` SHA has an exact `push` workflow run;
+3. that exact run completed successfully;
+4. the reviewed `dev` commit tree equals the current `main` tree;
 5. ambiguity, missing evidence, or mismatch fails closed.
 
-This makes release provenance independent of whether GitHub used merge, squash, or rebase as the merge method.
+The final `main` merge commit and the promoted `dev` commit may have different commit IDs while representing the same source tree. Tree identity is the code-content proof.
 
-## 3. GitHub release verification
+## 4. Exact-SHA CI rule
 
-The release verifier reads GitHub REST data for:
+A green older commit does not validate a newer head.
 
-- the `main` branch HEAD;
-- PR association for the main commit;
-- exact dev push workflow runs;
-- the source dev commit/tree.
+Incorrect:
 
-### Anonymous API rate limits
+```text
+SHA A is green
+new commit -> SHA B
+reuse A because the diff is small
+```
 
-Anonymous GitHub REST requests have a small primary quota.
+Correct:
+
+```text
+final dev SHA B
+    |
+    v
+B gets its own full push CI
+    |
+    v
+PR/release evidence refers to B
+```
+
+The exact-SHA rule applies to both human merge decisions and runtime release verification.
+
+## 5. CI gates
+
+The main GitHub Actions workflow includes gates such as:
+
+```text
+verify-promotion-query
+browser-ui
+test-cluster
+        |
+        +------+
+               v
+          test-compose
+```
+
+### verify-promotion-query
+
+Checks the exact `dev` SHA lookup behavior the release verifier depends on.
+
+### browser-ui
+
+Starts a real application stack and runs Chromium regression coverage for real DOM/browser behavior.
+
+### test-cluster
+
+Builds a real multi-node HTTPS topology and exercises role fixing, pairing, heartbeats, Storage/transport behavior, cluster control, and Follower acceptance behavior.
+
+### test-compose
+
+Runs/aggregates configuration/frontend syntax, source contracts, unit/runtime tests, edge/security flows, public/Admin flows, and cleanup.
+
+A release candidate must use the successful run for the current final `dev` SHA.
+
+## 6. GitHub release verification
+
+The runtime verifier reads GitHub REST facts for:
+
+- current `main` branch HEAD;
+- PR association/provenance for that main commit;
+- promoted source `dev` SHA;
+- exact dev push workflow run;
+- source and release commit trees.
+
+### Optional authentication
+
+A Master can use:
+
+```dotenv
+GITHUB_API_TOKEN=...
+```
+
+with least-privilege read-only access for higher REST quota.
+
+### Caching and rate-limit behavior
 
 FrontierCloud implements:
 
-- verification caching;
-- optional authenticated `GITHUB_API_TOKEN`;
+- normal verification caching;
 - structured 403/429 rate-limit detection;
-- parsing of `x-ratelimit-*` and `retry-after`;
-- server-side backoff;
+- `x-ratelimit-*` / `retry-after` parsing;
+- server-side backoff until retry/reset;
 - forced Admin refresh that still respects backoff;
 - last-known-good verification metadata for display only.
 
-### Fail-closed behavior
+Last-known-good evidence never sets current `publishable=true` while current verification is unavailable.
 
-When GitHub cannot currently verify the release target:
+## 7. Fail-closed release authorization
+
+When current GitHub verification is unavailable:
 
 ```text
 running business service continues
-current cluster status remains observable
-rollback may still rely on local updater history
+cluster state remains observable
 new upgrade authorization is disabled
+rollback may still use local updater history
 ```
 
-Last-known-good evidence must never authorize a new release while current verification is unavailable.
+External verification availability is not allowed to take down an already-running service, but stale evidence is not allowed to authorize a new release.
 
-## 4. Updater release state
+## 8. Updater release state
 
 The Updater reports fields such as:
 
@@ -91,10 +186,10 @@ phase
 detail
 ```
 
-A release can be summarized as:
+Typical progression:
 
 ```text
-verify
+validate
   |
   v
 build
@@ -111,39 +206,70 @@ complete
 
 The Master coordinates local replacement and downstream Follower distribution.
 
-## 5. Maintenance mode
+## 9. System Release Management UI semantics
 
-Maintenance mode protects the service while code is being replaced or the cluster is on mixed versions.
+The UI distinguishes current production state from an actual pending transition.
 
-A failed release may intentionally leave maintenance enabled rather than pretending the cluster returned to a safe state.
+Converged:
 
-When this happens, inspect:
+```text
+<current sha> · 已与 main HEAD 一致
+```
 
-- updater `state` and `phase`;
-- target/current/previous SHAs;
-- which Follower failed;
-- whether failure occurred during build, replace, or distribution.
+Pending upgrade:
 
-Do not force maintenance off before understanding cluster convergence.
+```text
+当前 <current sha> -> 待发布 <target sha>
+```
 
-## 6. Rollback
+The old always-present `current -> target` format was misleading after convergence because it could display the same SHA on both sides.
+
+Release verification text may also show the promoted source `dev` SHA and CI run. Different dev/main commit IDs are expected when the trees are identical but `main` has a merge commit.
+
+## 10. Cluster convergence
+
+A Master reaching the target SHA is not enough.
+
+For every required Follower verify:
+
+```text
+reachable == true
+release_branch == main
+current_sha == target_sha
+release state compatible with successful completion
+```
+
+The UI reports cluster convergence independently from GitHub release evidence.
+
+## 11. Maintenance mode
+
+Maintenance protects the service while code is being replaced or the cluster is on mixed versions.
+
+A failed or incomplete release may intentionally leave maintenance active.
+
+Before forcing it off, inspect:
+
+- Master Updater state/phase;
+- current/target/previous SHAs;
+- Follower reachability and current SHAs;
+- where failure occurred: validation, build, replacement, or distribution.
+
+Do not restore public traffic first and investigate a mixed-version cluster later.
+
+## 12. Rollback
 
 Rollback uses the previous Web-managed SHA stored by the Updater.
 
-Rollback does not mean automatic database schema downgrade. Before rolling code back across a schema-changing release, verify that the older code remains compatible with the current database schema.
+Rollback is code rollback, not automatic database-schema downgrade.
 
-## 7. Schema Generation
+Before rolling back across a schema-changing release, verify that the older application remains compatible with the current database generation. FrontierCloud does not automatically execute destructive reverse migrations.
 
-The current database generation is stored in:
+## 13. Schema Generation
+
+The current schema generation is stored in:
 
 ```text
 frontiercloud_schema
-```
-
-The versioned migration implementation lives in:
-
-```text
-app/core/schema_migrations.py
 ```
 
 Migration history is stored in:
@@ -152,35 +278,31 @@ Migration history is stored in:
 frontiercloud_schema_migrations
 ```
 
-with fields:
+with generation, migration name, checksum, and applied timestamp.
+
+Migration implementation lives in:
 
 ```text
-generation
-migration_name
-checksum
-applied_at
+app/core/schema_migrations.py
 ```
 
-## 8. New databases vs existing databases
+## 14. New database vs existing database
 
-### New empty database
+### Empty new database
 
-A new database is bootstrapped directly at the current schema and current Generation.
+A new database is bootstrapped directly at the latest schema/generation.
 
-It does not replay every historical migration from Generation 1.
+It does not need to replay every historical migration from Generation 1.
 
 ### Existing initialized database
 
-An existing database reads its current marker and advances one generation at a time:
+An existing database advances generation-by-generation through the registered migration chain.
 
 ```text
-Generation 1
+Generation N
     |
     v
-Generation 2
-    |
-    v
-Generation 3
+Generation N+1
     |
     v
 Current Generation
@@ -188,142 +310,123 @@ Current Generation
 
 The migration registry must form a continuous chain.
 
-## 9. Why there is no universal automatic ALTER
+## 15. MySQL DDL safety model
 
-Future schema changes are not knowable in advance. The safe model is to add one explicit migration whenever the actual schema changes.
+MySQL DDL can implicitly commit. FrontierCloud therefore does not pretend arbitrary `ALTER TABLE` sequences are transactionally reversible.
 
-For example, if a future release adds `priority` to `cluster_worker_jobs`:
-
-```python
-async def _migration_2_to_3(conn):
-    await add_column_if_missing(
-        conn,
-        "cluster_worker_jobs",
-        "priority",
-        "INT NOT NULL DEFAULT 0",
-    )
-```
-
-Register it as Generation 3, and update the latest empty-database bootstrap schema to include the field directly.
-
-## 10. MySQL DDL safety model
-
-MySQL DDL can cause implicit commits. FrontierCloud therefore does not claim that an arbitrary sequence of `ALTER TABLE` statements can always be transactionally rolled back.
-
-The actual safety model is:
+The safety model is:
 
 ```text
 MySQL advisory lock
 +
 one-generation-at-a-time migration
 +
-idempotent DDL
+idempotent DDL helpers
 +
 generation marker advances only after success
 +
 failed generation remains retryable
 ```
 
-## 11. Migration lock
+## 16. Migration lock
 
-Migration uses a database-scoped MySQL advisory lock so multiple Web instances cannot concurrently modify the schema.
+Multiple Web starts may race, so migrations use a database-scoped MySQL advisory lock.
 
 ```text
-Web A / B / C start
-       |
-       v
+Web A / B start
+   |
+   v
 compete for migration lock
-       |
-       v
-A acquires lock
-       |
-       v
-A completes migration and advances marker
-       |
-       v
+   |
+   v
+A migrates
+   |
+   v
+A advances generation
+   |
+   v
 B later acquires lock and re-reads generation
-       |
-       v
+   |
+   v
 already current -> no-op
 ```
 
-Re-reading the generation after acquiring the lock is required because another instance may have migrated while this instance was waiting.
+Re-reading after lock acquisition is required because another process may have completed the migration while this process waited.
 
-## 12. Idempotent migrations
+## 17. Idempotent migrations
 
-Migration helpers include:
+Migration helpers check whether tables/columns/indexes already exist before applying compatible DDL.
 
-```text
-table_exists
-column_exists
-index_exists
-add_column_if_missing
-add_index_if_missing
-```
+If a process dies after part of a generation succeeds but before the marker advances, the next startup can skip already-applied pieces and continue the same generation.
 
-If a process dies after one DDL statement succeeds but before the generation completes, the next startup can skip already-applied pieces and continue the same generation safely.
+The marker stays on the previous generation until the full generation succeeds.
 
-The marker remains on the previous generation until the full migration generation succeeds.
-
-## 13. Migration failure
+## 18. Migration failure
 
 When a generation fails:
 
-- the current transaction is rolled back where applicable;
+- rollback is attempted where MySQL semantics permit;
 - the generation marker does not advance;
 - application startup fails closed;
 - the operator fixes the underlying cause;
 - the same idempotent generation runs again on the next startup.
 
-This is safer than marking a partially-applied schema as upgraded.
+Do not manually increment the schema marker to silence the failure.
 
-## 14. Database is newer than the application
+## 19. Database newer than application
 
-If:
+If the database generation is newer than the running code, startup is rejected.
 
-```text
-Database Generation = 6
-Application Generation = 4
-```
+FrontierCloud does not automatically perform schema downgrade.
 
-startup is rejected.
+This matters for rollback: code rollback across an incompatible schema boundary requires an explicit release/recovery plan.
 
-FrontierCloud does not automatically perform:
+## 20. Non-empty database without a marker
 
-```text
-6 -> 4
-```
-
-Schema downgrade is not automatic. Destructive or backward-incompatible migrations require an explicit release strategy.
-
-## 15. Non-empty databases without a marker
-
-A non-empty database without `frontiercloud_schema` is not automatically guessed to be an old FrontierCloud generation.
+A non-empty database without `frontiercloud_schema` is not automatically guessed to be an older FrontierCloud generation.
 
 It may be:
 
 - an unknown historical commit;
-- a manually-created database;
+- a manual database;
 - a partial restore;
-- a development/test database;
+- a test/development database;
 - unrelated data.
 
-Blind automatic `ALTER` statements would be riskier than refusing startup.
+Blind migration is riskier than refusing startup.
 
-## 16. Adding the next schema generation
+## 21. Adding the next schema generation
 
 Recommended process:
 
 ```text
-1. Update the latest bootstrap schema
+1. Update latest empty-database bootstrap schema
 2. Add migration N -> N+1
-3. Make the migration idempotent
-4. Register SchemaMigration
-5. Add/update migration tests
+3. Make migration idempotent/resumable
+4. Register it in the generation chain
+5. Add migration regression coverage
 6. Add a real MySQL upgrade smoke when practical
-7. Run exact dev CI
-8. dev -> main PR
-9. Release through production controls
+7. Push final change to dev
+8. Wait for exact dev CI success
+9. Open dev -> main PR
+10. Merge after review
+11. Fast-forward dev to the new main merge commit
+12. Release through System Release Management
 ```
 
-The purpose of migrations is to keep long-running production databases upgradeable without data destruction.
+## 22. Merge is not deployment
+
+Do not treat these states as equivalent:
+
+```text
+code written
+CI passed
+PR merged
+main verified
+upgrade started
+Master replaced
+Followers distributed
+cluster converged
+```
+
+The release UI and Updater exist specifically to keep those boundaries visible.

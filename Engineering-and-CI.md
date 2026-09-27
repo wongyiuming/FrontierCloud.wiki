@@ -1,30 +1,50 @@
 # Engineering and CI
 
-## 1. Branch policy
+## 1. Repository topology
 
-The normal repository workflow is:
+The repository has exactly two canonical branches:
 
 ```text
-dev
- |
- v
-push CI
- |
- v
-dev -> main PR
- |
- v
-manual merge
- |
- v
-main
+dev   implementation + complete CI authority
+main  reviewed release history
 ```
 
-Do not create additional feature/fix branches by default. If a new branch is genuinely required, obtain explicit maintainer approval first.
+Absolute policy:
 
-Do not push ordinary engineering changes directly to `main`.
+- all engineering changes go directly to the existing `dev`;
+- do not create feature/fix/release/temporary/conflict-resolution branches;
+- the only valid PR into `main` is same-repository `dev -> main`;
+- never force-push or rewrite `dev` / `main`;
+- after a release PR merges, fast-forward `dev` to the resulting `main` merge commit before further work.
 
-## 2. Technology stack
+Repository Policy workflow detects non-canonical branch creation events and invalid PR topology. True pre-creation branch prevention depends on GitHub repository/ruleset administration, so engineers must still follow the documented invariant.
+
+## 2. Read architecture boundaries first
+
+Before changing cross-cutting behavior, read:
+
+```text
+ARCHITECTURE.md
+CONTRIBUTING.md
+```
+
+The Wiki explains current behavior, but those repository files define non-negotiable constraints that must survive feature work.
+
+Important examples:
+
+- one business Master;
+- Followers are resource nodes;
+- Compute Worker is retired;
+- one complete media object has one storage owner;
+- folder rename is same-parent only;
+- media mutations share one fence model;
+- production Web remains single ASGI worker while that fence is process-local;
+- lyrics support at most two directory levels below `lyrics`;
+- `lyrics/default.lrc` is internal fallback content;
+- Admin module order is contractual;
+- releases use only exact `dev -> main` provenance.
+
+## 3. Technology stack
 
 Major technologies:
 
@@ -35,49 +55,50 @@ Major technologies:
 - Nginx;
 - Docker Compose;
 - native HTML/CSS/JavaScript;
-- Rust/WASM karaoke module;
+- Rust/WASM karaoke/audio support;
 - GitHub Actions.
 
-## 3. Repository layout
+## 4. Repository layout
 
 ```text
 app/
-  api/                 API and Admin endpoints
-  core/                configuration, database, schema migrations
-  services/            business services, federation, release, observability
+  api/                 API, Admin, internal control endpoints
+  core/                settings, database, schema generation/migrations
+  services/            business services, federation, storage, release, observability
 
 static/
-  js/                  Admin, media browser, player, and browser logic
+  media/               public/Admin/player HTML
+  js/                  browser/Admin/player modules
+  css/                 UI styles
 
 nginx/                  Nginx image/configuration
-updater/                Updater control component
-scripts/                CI and source-policy scripts
-tests/                  unit, runtime, browser, cluster, regression tests
+updater/                release Updater component
+scripts/                CI/source-policy helpers
+tests/                  unit/runtime/browser/cluster/regression coverage
 
-docker-compose.yaml     default deployment topology
-Dockerfile              Web image
-README.md               quick entry point
-docs/wiki/              detailed project Wiki
+.github/workflows/       CI and repository policy
+docker-compose.yaml      supported deployment topology
+ARCHITECTURE.md          architecture invariants
+CONTRIBUTING.md          repository/Git collaboration rules
+README.md                current quick project overview
 ```
 
-## 4. Local baseline checks
+The live GitHub Wiki is an independent Wiki Git repository. It is not represented by a persistent in-repo `docs/wiki/` tree.
+
+## 5. Local baseline checks
+
+Before pushing a meaningful change:
 
 ```bash
 python -m unittest discover -s tests -p 'test_*.py' -v
-```
-
-```bash
 node tests/admin_ui_smoke.mjs
 node tests/player_cache_smoke.mjs
-```
-
-```bash
 docker compose config --quiet
 ```
 
-GitHub Actions remains the authoritative final validation for a pushed head.
+GitHub Actions on the exact final `dev` SHA remains the authoritative validation.
 
-## 5. CI topology
+## 6. CI topology
 
 Main workflow:
 
@@ -97,195 +118,269 @@ test-cluster
           test-compose
 ```
 
-`test-compose` is the aggregate gate and verifies its upstream gates before running the rest of the stack tests.
-
 ### verify-promotion-query
 
-Validates exact dev SHA workflow lookup semantics used by release verification.
+Validates the exact `dev` SHA workflow query relied on by release verification.
 
 ### browser-ui
 
-Starts a real application stack and runs Chromium UI regression tests. This validates browser behavior rather than merely checking HTML strings.
+Starts a real application stack and runs Chromium regression tests. This protects real DOM behavior, visual/module ordering, browser interactions, and dynamic modules that source-string tests cannot reliably prove.
 
 ### test-cluster
 
-Builds a real multi-node HTTPS topology and validates role fixing, pairing, heartbeats, resource configuration, Direct/Relay behavior, cluster control, and Follower behavior.
+Builds the same application across a real verified HTTPS multi-node topology and exercises role fixing, pairing, heartbeat, Storage/transport behavior, control APIs, and Follower acceptance.
 
 ### test-compose
 
 Runs/aggregates:
 
-- source configuration tests;
+- source configuration contracts;
 - frontend syntax;
-- Compose build/start;
+- Docker Compose build/start;
 - unit/runtime tests;
-- edge/security tests;
-- public/admin flows;
+- IP/edge/security tests;
+- public and Admin flows;
 - cleanup.
 
-## 6. Exact-SHA rule
+## 7. Exact-SHA rule
 
-A green result for an older commit never proves a newer head is valid.
-
-Incorrect:
+Do not reuse an older green run after changing `dev`.
 
 ```text
-SHA A is green
-new commit creates SHA B
-reuse A's green result because the diff is small
+final dev SHA
+   |
+   v
+its own push CI
+   |
+   v
+merge/release decision
 ```
 
-Correct:
+A one-line documentation or code fix creates a new SHA and therefore new release evidence.
+
+## 8. Source contracts vs runtime behavior
+
+Some requirements are best enforced from source/deployment configuration, for example:
+
+- runtime image/tag pinning;
+- read-only or restricted mounts;
+- no tracked runtime data under `data/`;
+- one ASGI worker deployment invariant;
+- repository topology;
+- module ownership;
+- security proxy configuration.
+
+Do not distort the runtime design merely so a test can read the wrong file or find a historical string.
+
+If responsibility moves from one module to another, update the regression to follow the new owner rather than re-inserting obsolete code/text.
+
+## 9. Managed-media mutation rules
+
+Path/metadata operations are high-risk because filesystem bytes and MySQL facts form one business lifecycle.
+
+Current mutation model:
+
+- cross-member folder rename owns the exclusive process-local fence;
+- upload reservation, delete, hide/unhide, and priority mutations join the shared boundary;
+- durable upload leases and pending-delete state continue as database fences after the short shared lock;
+- failures after partial cross-member rename roll back moved members in reverse order.
+
+When adding a new path mutation, join this protocol. Do not create an independent lock/race window.
+
+### Single-worker requirement
+
+The mutation fence is process-local. Multiple Web workers would have independent locks.
+
+Do not add:
 
 ```text
-final SHA B
-   |
-   v
-B runs its own full CI
-   |
-   v
-merge decision uses B's result
+WEB_CONCURRENCY > 1
+multiple Gunicorn/Uvicorn workers
+horizontal Web replicas sharing the same business state
 ```
 
-The release verifier follows the same principle.
+unless the mutation fence is first replaced with a database/distributed lock and cross-process concurrency coverage is added.
 
-## 7. Source contracts vs runtime tests
+## 10. Folder rename rules
 
-Some requirements are source/deployment contracts, for example:
+Rename is not a general move API.
 
-- runtime image tags remain patch-pinned;
-- a sensitive mount remains read-only;
-- release UI stays in its owning module;
-- security configuration does not regress.
+It must remain:
 
-These belong in source-policy/configuration checks. Do not copy Dockerfiles or Compose files into the business image merely so a runtime test can read them.
+- `music` / `vido` managed folders only;
+- same-parent only;
+- collision-safe;
+- upload/pending-delete aware;
+- cluster-aware;
+- rollback-capable;
+- metadata-consistent.
 
-Tests must follow module ownership. If UI responsibility moved from one JavaScript file to another, update the test contract instead of re-inserting unrelated text into the old module.
+A deleted target name can be reused when only stale directory metadata remains, but real active/path collisions still block.
 
-## 8. Database change rules
+Do not casually expand rename into cross-parent move semantics; that requires a new transaction design and federation regressions.
+
+## 11. Storage placement rules
+
+External Admin upload APIs choose a site type, not a concrete Follower:
+
+```text
+primary
+direct
+relay
+```
+
+For Direct/Relay, placement must choose from current ready members of that type. Member selection and durable reservation stay inside the storage write lock.
+
+Historical media ownership is not rewritten merely because UI/site-type presentation changes.
+
+Capacity logic must distinguish:
+
+```text
+physical capacity
+logical allocation
+used bytes
+reserved bytes
+writable/health
+```
+
+Do not use a single percentage to represent all of them.
+
+## 12. Compute retirement rule
+
+Compute Worker is retired.
+
+Do not reintroduce:
+
+- Compute cards/settings in Admin;
+- worker slots as active configuration;
+- job leasing/scheduling loops;
+- product-level worker observability;
+- task APIs that make a Follower an active Compute Worker.
+
+Historical tables/data can remain for upgrade/backup compatibility until an explicit destructive migration removes them.
+
+## 13. Lyrics rules
+
+The supported hierarchy is bounded:
+
+```text
+lyrics/<file>.lrc
+lyrics/<category>/<file>.lrc
+lyrics/<category>/<subdir>/<file>.lrc
+```
+
+Every surface must enforce the same maximum depth.
+
+`lyrics/default.lrc` is internal runtime fallback content and must stay excluded from user trees, search, counts, and business relation counts.
+
+Same-name auto-link is fallback automation. It may fill missing/default state but must never overwrite an explicit user relation.
+
+Accepted lyric upload is durable only after both the file and managed-object registration succeed together. Do not create file-only half-state.
+
+## 14. Catalog/cache rules
+
+Redis generation catalogs avoid repeated expensive scans/sorts. Successful mutations that change catalog membership/order/visibility/path must invalidate the relevant generation.
+
+HTTP/browser caching must not make a successful mutable operation look stale for long.
+
+Cache invalidation after a durable business commit is fail-soft. A Redis error must not roll back already-committed business facts merely to make the client see an error.
+
+## 15. Heartbeat and Backup rules
+
+Heartbeat and Backup are independent failure domains.
+
+Do not:
+
+- run Backup inline in a way that blocks heartbeat;
+- mark a healthy heartbeat failed because Backup later failed;
+- describe Backup as live replication or automatic failover.
+
+Backup artifacts are bounded recovery packages. Large transfers are chunked and should clean/abort interrupted receiving generations when supported.
+
+## 16. Database change rules
 
 Every schema change must:
 
 1. update the latest empty-database bootstrap schema;
-2. add an explicit new Generation migration;
-3. make that migration resumable/idempotent;
-4. advance the generation only after success;
+2. add an explicit next Schema Generation migration;
+3. make the migration idempotent/resumable;
+4. advance generation only after success;
 5. add migration regression coverage;
-6. add a real MySQL upgrade smoke when practical.
+6. add real MySQL upgrade smoke coverage when practical.
 
-Never return to the old policy:
-
-```text
-schema changed -> existing database must be recreated empty
-```
-
-## 9. Cluster model changes
-
-When changing Storage/Compute/Backup behavior, verify:
-
-- Desired and Observed remain distinct;
-- an offline Follower cannot be shown as effective;
-- heartbeats do not overwrite durable execution facts;
-- the UI clearly distinguishes configuration from runtime state;
-- upgrade compatibility for existing nodes is preserved.
-
-For example, Backup `last_success` is a durable result and must not be erased by repeated configuration synchronization.
-
-## 10. Admin UI standards
-
-The Admin UI should not be a raw database-field dump.
-
-For an operational state it should answer:
+Never restore the old policy:
 
 ```text
-What is happening now?
-What is desired?
-Did the change actually become effective?
-When was the most recent success/failure?
-Why was this scheduling/placement decision made?
-Where should the operator look next?
+schema changed -> destroy/recreate existing database
 ```
 
-For example, Compute should not stop at:
+## 17. Admin UI contract
 
-```text
-Slots 4
-```
+The final module order is intentional:
 
-It should expose values such as:
+1. Media management
+2. Media sorting policy
+3. Lyric relations
+4. Karaoke users
+5. IP security
+6. WebRTC network relations
+7. Nodes
+8. Site access state
+9. System release management
+10. Admin Key
+11. Brand Logo
 
-```text
-running 2 / 4
-queued 7
-24h completed count
-failures/retries
-CPU / memory
-placement reason for recent jobs
-```
+Dynamic modules must participate in the same visual and DOM order. Reorder logic must be idempotent; DOM observers must not create self-triggering move loops.
 
-## 11. Release-control changes
+Operational UI should explain semantics rather than dump raw fields. Examples:
 
-Release control is high risk. Changes in this area require regression coverage for relevant behavior including:
+- physical used/total vs FrontierCloud used/allocated;
+- Desired vs Observed;
+- current release vs pending target;
+- direct hidden vs inherited hidden;
+- site type vs actual storage member.
 
-- GitHub PR provenance;
-- exact dev CI lookup;
-- tree equality;
-- rate limiting/backoff;
-- last-known-good display semantics;
+## 18. Release-control change rules
+
+Release control is high risk. Relevant changes need regressions for:
+
+- merged `dev -> main` provenance;
+- exact dev push CI lookup;
+- source/main tree equality;
+- GitHub rate limiting/backoff;
+- last-known-good display-only behavior;
 - `can_upgrade` authorization;
 - rollback target;
-- Follower convergence;
-- maintenance behavior.
+- cluster convergence;
+- maintenance safety;
+- release UI semantics.
 
-External verification data may be cached for observability, but stale data must not authorize a new dangerous operation.
+External/stale verification data may aid observability but must never authorize a new dangerous operation.
 
-## 12. Never break the runtime design to satisfy a test
+## 19. Pull request content
 
-Examples of bad fixes:
+A useful `dev -> main` PR should state:
 
-- copying deployment source files into the business image because a test cannot see them;
-- putting obsolete UI text back into the wrong module because a source test expects it;
-- removing real MySQL migration smoke coverage because it reveals an event-loop/pool problem;
-- weakening fail-closed release rules to make a regression test pass.
-
-Fix the responsibility boundary or the real implementation instead.
-
-## 13. Pull request content
-
-A useful PR description should identify:
-
-- the problem;
-- root cause;
-- affected modules/files;
-- safety boundary;
-- database/upgrade impact;
+- problem/root cause or feature intent;
+- affected behavior/modules;
+- architecture/safety boundary;
+- migration/upgrade impact;
 - regression coverage;
-- final exact head SHA;
-- CI run number/result.
+- final exact `dev` SHA;
+- exact CI run/result.
 
-Avoid descriptions that only say `fix bug`.
+Avoid vague descriptions such as only `fix bug`.
 
-## 14. Merge is not deployment
+## 20. After merge
 
-A PR merged to `main` still has to pass release verification and be explicitly deployed.
+After the PR is merged:
 
-```text
-PR merged to main
-       |
-       v
-release verifier checks provenance + dev CI + tree
-       |
-       v
-Admin starts upgrade
-       |
-       v
-Master/Followers build and replace
-       |
-       v
-cluster convergence
-       |
-       v
-complete
-```
+1. record the resulting `main` merge commit;
+2. fast-forward `dev` to that commit without force;
+3. only then start the next development cycle.
 
-Engineering complete, code merged, and the running cluster upgraded are three different states.
+This keeps the two-branch history convergent and preserves the release verifier's provenance assumptions.
+
+## 21. Wiki publishing
+
+The GitHub Wiki is an independent Git repository. When the Wiki needs a bulk refresh, use a temporary, reviewable one-shot publisher from `dev`, verify the Wiki push succeeded, then remove the temporary publisher/source so the main code repository does not pretend that an in-repo Wiki tree is the live documentation source.
