@@ -122,6 +122,8 @@ Starts a real application stack and runs Chromium regression coverage for real D
 
 ### test-cluster
 
+The CI cluster is fixed at three nodes: one Master, one Direct Follower, and one Relay Follower. The ten-node persistent development topology is validated separately and is not a CI node-count requirement.
+
 Builds a real multi-node HTTPS topology and exercises role fixing, pairing, heartbeats, Storage/transport behavior, cluster control, and Follower acceptance behavior.
 
 ### test-compose
@@ -217,13 +219,13 @@ The UI distinguishes current production state from an actual pending transition.
 Converged:
 
 ```text
-<current sha> · matches main HEAD
+<current sha> · 已与 main HEAD 一致
 ```
 
 Pending upgrade:
 
 ```text
-current <current sha> -> pending <target sha>
+当前 <current sha> -> 待发布 <target sha>
 ```
 
 The old always-present `current -> target` format was misleading after convergence because it could display the same SHA on both sides.

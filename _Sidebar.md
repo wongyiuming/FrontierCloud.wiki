@@ -4,6 +4,7 @@
 - [Cluster and Resource Model](Cluster-and-Resource-Model)
 - [Media and Storage Placement](Media-and-Storage)
 - [Operations and Troubleshooting](Operations-and-Troubleshooting)
+- [Playback Continuity](Playback-Continuity)
 - [Release and Database Migrations](Release-and-Database-Migrations)
 - [Engineering and CI](Engineering-and-CI)
 - [Audit and Validation](Audit-and-Validation)
