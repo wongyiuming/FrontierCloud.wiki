@@ -54,6 +54,10 @@ cluster convergence
 
 Engineering complete, merged to `main`, and deployed/converged are three different states.
 
+Automation must enter this same flow through `POST /api/v1/media/admin/nodes/release/upgrade` (the Admin “upgrade and distribute” action). It must use verified HTTPS plus an Admin session and CSRF token, then wait until the Master and every active Follower report both the target application SHA and target Updater runtime SHA in `success`. Direct Git resets or Compose replacement by external CD bypass the release policy, maintenance gate and cluster convergence protocol.
+
+The retained development environment uses a root-owned reconciliation timer around this API. The timer is only an operator client; the Updater remains the component that fetches, builds, replaces, distributes and records rollback state.
+
 ## 3. Why `main` HEAD alone is not enough
 
 A commit being present on `main` is not sufficient proof that it followed the accepted development path.

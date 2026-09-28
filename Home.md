@@ -13,6 +13,7 @@ This Wiki documents the **current implementation**, not aspirational architectur
 - [Operations and Troubleshooting](Operations-and-Troubleshooting)
 - [Release, Rollback, and Database Migrations](Release-and-Database-Migrations)
 - [Engineering and CI](Engineering-and-CI)
+- [Audit and Validation](Audit-and-Validation)
 - [Bash / SQL Command Reference](Command-Reference)
 
 ## Current architecture in one page

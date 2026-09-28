@@ -6,4 +6,5 @@
 - [Operations and Troubleshooting](Operations-and-Troubleshooting)
 - [Release and Database Migrations](Release-and-Database-Migrations)
 - [Engineering and CI](Engineering-and-CI)
+- [Audit and Validation](Audit-and-Validation)
 - [Command Reference](Command-Reference)
