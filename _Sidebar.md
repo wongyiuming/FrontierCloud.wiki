@@ -6,6 +6,7 @@
 - [Operations and Troubleshooting](Operations-and-Troubleshooting)
 - [Playback Continuity](Playback-Continuity)
 - [Release and Database Migrations](Release-and-Database-Migrations)
+- [Offline Follower Migration](Offline-Follower-Migration)
 - [Engineering and CI](Engineering-and-CI)
 - [Audit and Validation](Audit-and-Validation)
 - [Command Reference](Command-Reference)

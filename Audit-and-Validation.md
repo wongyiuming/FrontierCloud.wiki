@@ -17,7 +17,25 @@ The current review covers functionality, performance, security and audit behavio
 
 No P0 was demonstrated in the reviewed scope. That statement is bounded evidence, not a claim that the project is vulnerability-free. The repository report records each finding, reproduction, repair and remaining limitation.
 
-## Persistent development environment
+## Current native acceptance (2026-10-07)
+
+The fixed candidate `6364c1501d4b9d87547d157fee668f14bf69ba0a` passed bounded
+external acceptance on the development host: Go race/business tests against
+real MySQL/Redis, actual native default bootstrap/restart for both stores,
+five-node control/business validation for SQLite and MySQL, five-node whole
+release upgrade and rollback, and native Updater handoff/rollback for both stores.
+The full fleet run was serial and resource-capped, not hosted CI. The old ten
+`fc-dev-host-*` containers were removed; their data and volumes were retained.
+Their old automatic reconciliation service was stopped.
+
+The five-node business matrix took 566.927 seconds, whole-fleet release matrix
+2109.388 seconds, and the final MySQL native-Updater gate 1033.992 seconds.
+Those durations belong to development acceptance, not the three-minute CI.
+Production migration is separately gated on independently restored final SQL,
+configuration/secrets and full physical file digests; a green fleet test does
+not substitute for production-data recovery proof.
+
+## Historical persistent development environment (retired)
 
 The development environment is a retained private-CA HTTPS cluster:
 
@@ -40,13 +58,13 @@ The real-data import used normal Admin upload reservations and finalization rath
 
 The imported payload total is 16,249,624,613 bytes. Local, Direct and Relay placements are all represented. Media names and payloads remain development data and are not published in the repository or Wiki.
 
-## Release and CD evidence
+## Historical release and CD evidence
 
 Starting with all ten nodes at `b20db44`, the normal Admin **upgrade and distribute** transaction converged every application and Updater runtime to `3f4ea30`. The normal rollback transaction then returned all ten to `b20db44`. The persistent CD reconciliation service subsequently called **upgrade and distribute** and restored all ten to `3f4ea30`.
 
 The historical CD ran as a root-owned system service every ten minutes. It does not write Git state directly as a deployment shortcut. It logs into the Master through verified HTTPS, calls the public Admin release transaction, and verifies ten-node convergence. New upgrades fail closed unless the current `main` has the required merged `dev -> main` provenance and successful exact-`dev` CI.
 
-## Acceptance scope
+## Historical acceptance scope
 
 The candidate passed local unit/runtime discovery, Linux unit/runtime discovery, Node browser-support smoke, real Chromium playback/karaoke, private-CA positive validation, unknown-CA and hostname-mismatch negative validation, Direct/Relay streaming, recording, lyrics, backup and rollback/CD exercises. The persistent environment also runs bounded concurrent Range reads and recoverable Web, Redis and MySQL fault tests.
 

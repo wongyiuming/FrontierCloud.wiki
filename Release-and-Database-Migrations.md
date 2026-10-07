@@ -30,6 +30,8 @@ Use the native offline migration/preflight tools with independent backups;
 never reset metadata to make a node boot. Historical format compatibility remains
 mandatory, without support for deploying a Python rollback.
 
+For an existing legacy Follower use [Offline Follower Migration](Offline-Follower-Migration).
+
 ## 6. GitHub release verification
 
 The runtime verifier reads GitHub REST facts for:
