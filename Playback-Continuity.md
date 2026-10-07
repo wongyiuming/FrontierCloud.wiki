@@ -54,6 +54,14 @@ An injected 131072-byte disconnect and eight-second 503 outage held unfinished
 browser evidence is not a mobile-provider packet trace or a deployment receipt.
 Actual device verification remains required after authorized deployment.
 
+The repair was deployed to the production Master on 2026-10-07 in genuine
+reviewed native release `3345782bc318f718b665ba6f61b1551fc5135de3`.
+Verified public HTTPS returned both player scripts byte-identical to the exact
+published Git blobs. All three nodes completed the normal release transaction.
+Reload the page before retesting: deployment cannot replace an already running
+old in-memory player. The original-file experiments establish this specific
+race; they do not prove that every mobile interruption has the same cause.
+
 ## Folder placement affinity
 
 Admin chooses primary/direct/relay, not a specific storage member. Direct children

@@ -42,3 +42,46 @@ backup verifier to make an old generation appear healthy.
 
 Deployment stays Gin-only; Python may drive operator scripts/tests outside the
 runtime images. Full validation uses five native nodes with SQLite and MySQL.
+
+## Production completion, 2026-10-07
+
+The remaining legacy Relay retained its original identity and paired relationship
+without rejoining or reuploading. All 34 source tables were transferred with exact
+typed-row proof. Its 679 media files (23,252,100,456 bytes), three Master-signed
+recordings (4,211,100 bytes), original seven secrets, quota/usage, IP security and
+WebRTC records were preserved. All 679 Master media ETags matched physical SHA256.
+The final independently restored source inventory matched the frozen source
+inventory exactly, including DDL, rows, file modes and secrets. Final native
+SQLite/control/configuration recovery copies were also verified off-host.
+
+Large physical adoption requires an explicit scan budget: the default remains
+300 seconds, and the validated operator range is 1 through 1800 seconds. This
+does not remove the closed maintenance lease or identity/accounting checks.
+MySQL's metadata reader uses session-only `information_schema_stats_expiry=0`
+before the read lock to avoid stale next-ID metadata; it does not reset counters
+or alter global server settings. A temporary global workaround on this incident's
+older pinned conversion CLI was restored to its original value before old MySQL
+was stopped. The original container/volume and frozen backups remain retained.
+
+Production Master, Direct and Relay subsequently deployed genuine reviewed merge
+`3345782bc318f718b665ba6f61b1551fc5135de3`, from [PR #72](https://github.com/wongyiuming/FrontierCloud/pull/72).
+All three now use Gin + SQLite. A normal authenticated Admin upgrade transaction
+completed with all application and Updater SHAs equal and all states `success`.
+The two original Followers remain online. Six representative original Relay
+objects passed twelve first/last Range byte comparisons through the real Master
+Relay transport. This sampling supplements full offline hashes; it is not an
+all-object live throughput test.
+
+The initial native migration revisions had idle control stores with no previous
+release. Their original control volumes were retained, and new baseline control
+stores were initialized by the genuine published native daemon, not fabricated
+JSON. The normal release transaction then established convergence. No previous
+verified published release is invented to enable a rollback button. Future
+upgrades must continue to pass native source/CI and schema safety checks.
+
+All three original cold-backup byte sequences remain preserved. Two pre-existing
+legacy JSONL generations have 359 unlinked lyric registry entries without payloads;
+no linked lyric payload was missing in those inspected generations. Another
+generation uses a legacy format. Their logical native restorability is not
+certified; this limitation is independent of the verified full SQL/files and
+native SQLite recovery copies.

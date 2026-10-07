@@ -37,6 +37,38 @@ not substitute for production-data recovery proof.
 
 ## Historical persistent development environment (retired)
 
+Before the historical section below: production completion on 2026-10-07 is
+recorded in [Offline Follower Migration](Offline-Follower-Migration). Latest
+source `c34d9e8f270522e82d6d6da95385a84377585565` passed full Go race and source checks,
+immutable native builds, and independent production-data restoration/conversion.
+Its reviewed Gin release [PR #72](https://github.com/wongyiuming/FrontierCloud/pull/72)
+merged as `3345782bc318f718b665ba6f61b1551fc5135de3` with identical source tree.
+Exact source push CI [#866](https://github.com/wongyiuming/FrontierCloud/actions/runs/37607703542)
+took about 15 seconds, and publication validation
+[#867](https://github.com/wongyiuming/FrontierCloud/actions/runs/37607993767) about
+nine seconds. Every hosted job retains a hard timeout of at most three minutes;
+heavy fleet, database, Docker, race and browser acceptance ran on development,
+not GitHub Actions.
+
+The Master's published playback assets were fetched over actual verified public
+HTTPS and matched the exact reviewed Git blobs. The original-file accelerated
+Chromium evidence reproduces the old 07-to-08 append/remove race and full repaired
+08 segment, plus silent exact-offset recovery after a forced outage. This is not
+a physical mobile-carrier or real-time listening acceptance claim. A client must
+reload to leave any old in-memory player session after deployment.
+
+During operator rollout, initializer execution first encountered the native
+maintenance fence and was retried only after native resume while an independent
+public fence stayed closed. A separate Master transport check found its historical
+Compose labels referenced a private acceptance override, unlike the running
+container's public bindings. The exact captured 80/443 bindings were restored
+and verified TLS health passed. The main rollout interruption was approximately
+10:38:50–10:42:08 UTC. These were operator sequencing/configuration issues; no
+business database rewind, identity replacement or secret rotation occurred.
+Subsequent node rollout explicitly compared captured public bindings before
+switching. All five release-managed services now use the same Go revision,
+including the Master's previously stopped legacy initializer containers.
+
 The development environment is a retained private-CA HTTPS cluster:
 
 ```text
