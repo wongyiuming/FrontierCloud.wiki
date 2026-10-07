@@ -1,5 +1,7 @@
 # Architecture
 
+> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
+
 ## 1. System model
 
 FrontierCloud supports Standalone operation and a fixed Master/Follower cluster model.
@@ -11,9 +13,9 @@ Browser
 Nginx
   |
   v
-FastAPI / Web
+Gin / Go Web
   |
-  +---- MySQL / Redis
+  +---- SQLite or MySQL / Redis
   |
   +---- Updater
   |
@@ -34,8 +36,8 @@ FrontierCloud is designed for a one-core VPS. Product requests may stream bounde
 | Component | Purpose |
 | --- | --- |
 | Nginx | HTTP/HTTPS entry, static delivery, proxying, maintenance mode, edge/IP enforcement, internal route limits |
-| Web | FastAPI business API, Admin, media/catalog logic, cluster control, lyrics, playback, observability |
-| MySQL | Durable business facts, media catalog, relationships, audit, schema generation/migrations |
+| Web | Gin business API, Admin, media/catalog logic, cluster control, lyrics, playback, observability |
+| SQLite / MySQL | Durable business facts, media catalog, relationships, audit, schema generation/migrations |
 | Redis | Runtime catalog cache and coordination data; not the sole durable source of business truth |
 | Updater | Web-managed upgrade/rollback, image build/replace, cluster release coordination |
 | STUN / Coturn | Required WebRTC network observation |
@@ -164,9 +166,9 @@ The process-local media mutation fence protects cross-cutting path changes. Curr
 
 Durable database facts such as upload reservations and `pending_delete` continue to act as fences after the short shared in-process lock ends.
 
-### Single ASGI worker invariant
+### Single native Go process invariant
 
-The mutation fence is process-local. Production Web therefore must run a **single ASGI worker**. Increasing `WEB_CONCURRENCY`, launching multiple Web workers, or horizontally scaling Web would create independent locks and invalidate the rename/upload/delete serialization model.
+Production Web remains a single native Go process. Mutation fences and OS recovery leases do not authorize horizontally scaled business writers. Native-only deployment does not change single-Master authority.
 
 Multi-process Web requires a database/distributed mutation lock plus cross-process regression tests before deployment topology changes are allowed.
 
@@ -251,7 +253,7 @@ Migration safety relies on:
 
 ## 15. Release architecture
 
-Production follows `main`, but `main` HEAD is publishable only when provenance is proven from the accepted development path.
+Production follows its fixed main/dev or gin_main/gin_dev profile, but release HEAD is publishable only when provenance is proven from the accepted development path.
 
 Required evidence:
 
@@ -265,12 +267,10 @@ The Updater handles validation, image build, local replacement, Follower distrib
 
 ## 16. Repository topology is architecture
 
-The repository has exactly two canonical branches:
-
-- `dev` — implementation and complete CI authority;
-- `main` — reviewed release history.
-
-Do not create feature/fix/release/temporary branches. The only PR into `main` is same-repository `dev -> main`. After merge, fast-forward `dev` to the new `main` merge commit before further work. Never force-rewrite either canonical branch.
+Authorized provenance pairs are gin_dev -> gin_main and dev -> main. Both deploy
+Go only. Do not create new branches or force-rewrite canonical history.
+Consolidation requires a separate owner decision. After a reviewed promotion,
+fast-forward the corresponding development branch to its merge commit.
 
 ## 17. Fail-closed boundaries
 

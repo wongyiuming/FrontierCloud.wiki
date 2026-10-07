@@ -1,5 +1,8 @@
 # Media Catalog and Storage Placement
 
+> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
+
+
 ## 1. Authoritative catalog
 
 The Master MySQL global catalog is the authoritative mapping between logical media and physical storage placement.
@@ -248,7 +251,7 @@ Cross-member folder rename owns the exclusive fence from preflight through commi
 
 Durable reservations and `pending_delete` rows remain database fences after the short in-process shared section ends.
 
-Because this lock is process-local, production Web must run a single ASGI worker.
+Because this lock is process-local, production Web must run a single native Go process.
 
 ## 12. Visibility inheritance
 

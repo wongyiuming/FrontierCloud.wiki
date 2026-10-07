@@ -1,5 +1,8 @@
 # Operations and Troubleshooting
 
+> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
+
+
 ## 1. Diagnose by layer
 
 Do not begin an incident by restarting every container. Preserve evidence and separate independent failure domains.

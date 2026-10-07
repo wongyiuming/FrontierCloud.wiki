@@ -1,5 +1,7 @@
 # Deployment and Configuration
 
+> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
+
 ## 1. Supported deployment shape
 
 Recommended host requirements:
@@ -10,14 +12,16 @@ Recommended host requirements:
 - sufficient disk for `./data`, MySQL, Redis, images, and recovery data;
 - valid DNS/certificate conditions before fixing a node into Master/Follower.
 
-FrontierCloud currently assumes one Web process with one ASGI worker. Do not increase `WEB_CONCURRENCY`, start multiple Gunicorn/Uvicorn workers, or horizontally replicate Web until the process-local media mutation fence has been replaced with a database/distributed lock.
+Production Web is a single native Go process. Do not horizontally replicate it before a database/distributed mutation-lock design and cross-process regression prove safety. Python deployment is prohibited.
 
 ## 2. Minimal Standalone startup
 
-No `.env` is required for local HTTP Standalone use:
+For a fresh HTTP Standalone, build exact committed native source (never apply this blindly to existing data):
 
 ```bash
-docker compose up -d --build --wait
+export FRONTIERCLOUD_REVISION="$(git rev-parse HEAD)"
+bash scripts/build-native-images.sh "$FRONTIERCLOUD_REVISION"
+docker compose up -d --no-build --wait
 ```
 
 Check status:
@@ -38,6 +42,21 @@ Follow logs:
 ```bash
 docker compose logs -f --tail=200
 ```
+
+## Database selection
+
+```dotenv
+# Default
+DB_TYPE=sqlite
+COMPOSE_FILE=docker-compose.yaml
+# Alternative managed MySQL
+# DB_TYPE=mysql
+# COMPOSE_FILE=docker-compose.yaml:docker-compose.gin-mysql.yaml
+```
+
+Windows uses ; rather than : as the Compose-file separator. Changing .env does
+not migrate data; preserve the native store binding and complete offline
+transfer/provenance verification first. Default SQLite runs no MySQL service.
 
 ## 3. HTTPS and fixed roles
 
@@ -69,7 +88,7 @@ media-init
 updater
 web
 redis
-mysql
+mysql (optional overlay only)
 nginx
 stun
 ```
@@ -91,9 +110,9 @@ Initializes the managed host data tree under `./data` and grants the unprivilege
 
 ### web
 
-Runs FastAPI business/control logic, Admin, catalog, playback metadata, lyrics, cluster control, and observability.
+Runs Gin/Go business/control logic, Admin, catalog, playback metadata, lyrics, cluster control, and observability.
 
-Production Web must remain single-worker while the media mutation fence is process-local.
+Production Web must remain one native process; no Python interpreter, test suite or test dependencies are packaged into Web.
 
 ### updater
 
@@ -101,7 +120,7 @@ Owns Web-managed release build/replace, upgrade, rollback, maintenance state, an
 
 ### mysql / redis
 
-MySQL stores durable business and cluster facts. Redis is runtime cache/coordination and is not the sole durable store for business truth.
+SQLite stores durable business and cluster facts by default; MySQL is the sole alternative. Redis is runtime cache/coordination and is not the sole durable store for business truth.
 
 ### nginx
 
@@ -117,7 +136,8 @@ Important persistent locations:
 
 ```text
 ./data                 media, lyrics, recordings, temporary recovery data
-mysql_data             MySQL durable state
+mysql_data             optional MySQL durable state
+./data/frontiercloud.db  default SQLite store (exact configured path is authoritative)
 redis_data             Redis runtime state
 runtime_secrets        Admin/MySQL/metrics secrets
 updater_control        Web-to-Updater control channel

@@ -1,5 +1,8 @@
 # Bash / SQL Command Reference
 
+> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
+
+
 > Examples assume the repository is available at `/root/FrontierCloud`. Adjust the path for your deployment.
 
 ## 1. Compose status
@@ -364,35 +367,8 @@ Never manually advance the generation marker to hide a failed migration.
 ## 24. GitHub API rate-limit diagnostics
 
 ```bash
-docker compose exec -T web python - <<'PY'
-import httpx
-import time
-
-url = "https://api.github.com/repos/wongyiuming/FrontierCloud/branches/main"
-with httpx.Client(
-    trust_env=False,
-    timeout=httpx.Timeout(5, connect=3),
-    headers={
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "FrontierCloud-release-control",
-    },
-) as client:
-    response = client.get(url)
-
-print("HTTP:", response.status_code)
-for name in (
-    "x-ratelimit-limit",
-    "x-ratelimit-remaining",
-    "x-ratelimit-used",
-    "x-ratelimit-reset",
-    "retry-after",
-):
-    print(name + ":", response.headers.get(name))
-reset = response.headers.get("x-ratelimit-reset")
-if reset:
-    print("reset in:", max(0, int(reset) - int(time.time())), "seconds")
-print(response.text[:1000])
-PY
+# Run on the operator host, not inside Web.
+curl -sS -D - -o /dev/null https://api.github.com/repos/wongyiuming/FrontierCloud/branches/gin_main
 ```
 
 If production regularly approaches anonymous quota, configure a least-privilege read-only `GITHUB_API_TOKEN` on the Master.
@@ -433,16 +409,21 @@ After a `dev -> main` release PR merges, `dev` should be fast-forwarded to the r
 
 Do not force-update either branch.
 
-## 28. Local test baseline
+## 28. Source checks and development-host tests
 
 ```bash
 python -m unittest discover -s tests -p 'test_*.py' -v
 node tests/admin_ui_smoke.mjs
 node tests/player_cache_smoke.mjs
 docker compose config --quiet
+# Development host only:
+bash scripts/test-native-api.sh
+bash scripts/test-go-business.sh
+bash scripts/test-native-matrix.sh
+bash scripts/test-native-release.sh
 ```
 
-The exact final `dev` push CI is still the authoritative release evidence.
+The exact final configured source-branch push CI is still the authoritative release evidence.
 
 ## 29. Commands that are not routine troubleshooting tools
 

@@ -1,6 +1,9 @@
 # Audit and Validation
 
-## September 2026 four-area review
+> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
+
+
+## Historical: September 2026 four-area review
 
 The current review covers functionality, performance, security and audit behavior. Priority means operational urgency for this project; it is not a CVSS score.
 
@@ -41,7 +44,7 @@ The imported payload total is 16,249,624,613 bytes. Local, Direct and Relay plac
 
 Starting with all ten nodes at `b20db44`, the normal Admin **upgrade and distribute** transaction converged every application and Updater runtime to `3f4ea30`. The normal rollback transaction then returned all ten to `b20db44`. The persistent CD reconciliation service subsequently called **upgrade and distribute** and restored all ten to `3f4ea30`.
 
-CD runs as a root-owned system service every ten minutes. It does not write Git state directly as a deployment shortcut. It logs into the Master through verified HTTPS, calls the public Admin release transaction, and verifies ten-node convergence. New upgrades fail closed unless the current `main` has the required merged `dev -> main` provenance and successful exact-`dev` CI.
+The historical CD ran as a root-owned system service every ten minutes. It does not write Git state directly as a deployment shortcut. It logs into the Master through verified HTTPS, calls the public Admin release transaction, and verifies ten-node convergence. New upgrades fail closed unless the current `main` has the required merged `dev -> main` provenance and successful exact-`dev` CI.
 
 ## Acceptance scope
 

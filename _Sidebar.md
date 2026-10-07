@@ -9,3 +9,5 @@
 - [Engineering and CI](Engineering-and-CI)
 - [Audit and Validation](Audit-and-Validation)
 - [Command Reference](Command-Reference)
+
+Go-only policy: see [Engineering and CI](Engineering-and-CI). No Python deployment; five native acceptance nodes; hosted CI at most three minutes.

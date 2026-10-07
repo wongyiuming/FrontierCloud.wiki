@@ -1,64 +1,66 @@
 # Playback Continuity
 
-Background audio auto-next is a core FrontierCloud business contract.
+> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
 
-## Why the handoff exists
+## One MP3 browser session
 
-Tesla Chromium traces showed that the currently playing track can continue normally while the browser is backgrounded, but the renderer can stop progressing during the short interval after the old media pipeline ends and before the new media pipeline reaches `loadedmetadata` / `canplay` / `playing`.
+Compatible MP3 uses one media element, one MediaSource and one audio/mpeg
+SourceBuffer in sequence mode. Natural track boundaries update business state,
+lyrics, title, MediaSession and accounting without src/load replacement.
+Video keeps its separate single-resource lifecycle.
 
-FrontierCloud therefore avoids creating that empty interval whenever the next audio track can be prepared in advance.
+The old T-200ms timer, warm standby, audible bridge and takeover design are
+retired. Do not reintroduce them. Unsupported MSE initialization and manually
+selected non-MP3 files retain the single-track fallback.
 
-## Warm standby flow
+## Bounded buffering and serialized mutation
 
-The next audio object keeps the existing bounded preload path, then also warms a separate standby media element.
+The current track and one logical look-ahead are kept in a bounded window.
+Capacity checks backpressure appends around 30 seconds ahead of the media clock;
+this is not two fully downloaded songs. First append is 64KiB, regular batches
+512KiB, with timed flush for slow delivery. Old ranges are pruned after a boundary.
 
-The required sequence is:
+appendBuffer and remove share one serialized queue held through updateend.
+A prior waitUpdateEnd is insufficient if asynchronous capacity waiting yields
+to timeupdate cleanup.
 
-```text
-current Deck playing
--> next Blob preload completes
--> standby element loads next track
--> standby reaches readyState >= 3 / canplay
--> remaining time reaches 200 ms
--> standby.play() succeeds
--> old Deck pauses
--> main Deck selects the next track while muted
--> main Deck reaches playing
--> main Deck currentTime advances during a 500 ms confirmation window
--> main Deck synchronizes to bridge position
--> user volume/mute/rate state is restored
--> standby stops
-```
+## Must wait, never skip a recoverable interruption
 
-The **200 ms** threshold is a deliberate wall-time safety margin for embedded Chromium scheduling jitter. FrontierCloud divides media-time remaining by the current playback rate, so the planned overlap stays 200 ms at 0.5x, 1x, or 2x. The timer may still run late when an embedded renderer is throttled; it remains useful as long as the old media is still actively playing. Do not move the transition back to natural `ended` without new real-device evidence and regression coverage.
+Network/read failure retains the unfinished track and retries its exact delivered
+byte offset, with 350ms-to-3000ms bounded backoff and no retry-count auto-skip.
+Already buffered audio may continue until exhausted; then it waits in place.
+Finite buffering cannot mask an arbitrarily long outage.
 
-If standby playback has started but the main Deck has not confirmed takeover after eight seconds, FrontierCloud leaves the standby audible and retries the main Deck. The `playing` event is treated only as a candidate signal: `currentTime` must advance by at least 50 ms during a 500 ms probe before the bridge is released. A stalled clock is reported as `preend_main_deck_stalled`. A handoff generation and the player's switch sequence reject delayed callbacks from older selections. The bridge stops only after measured main playback progress or a newer selection supersedes it.
+206/Content-Range, total size and strong ETag/If-Range where available prevent
+concatenating changed media. Deliberate user selection aborts old work.
+Decoder/state errors hold the session for diagnosis, not a fake partial success.
+No runtime interruption yellow row is added. Static format incompatibility
+labels are a different MP3-only profile contract.
 
-## Ended fallback
+## Why an apparently song-specific failure occurred
 
-The early path must fail soft. If standby preparation or standby `play()` fails, the old track remains untouched and the ordinary natural **ended fallback** is still responsible for selecting the next track.
+The 2026-10-07 investigation used original 07/08 fixtures. Shared batch/capacity
+code receives different frame lengths, bitrates and durations, so the same pair
+can repeatedly create the same event interleaving. Natural 07-to-08 needs old
+range cleanup; direct selection starts a fresh buffer.
 
-This means a failed optimization must never create a worse playback interruption than the legacy path.
+Old code reported 08 complete after only about 32 seconds when remove overlapped
+append. Disabling cleanup alone, selecting 08 first, and the corrected serialized
+queue each produced its full approximately 242 seconds. Permanent no-cleanup is
+not the fix because long playlists would retain unbounded history.
 
-## Duplicate system controls
+An injected 131072-byte disconnect and eight-second 503 outage held unfinished
+08, silently resumed that offset and completed. This controlled accelerated
+browser evidence is not a mobile-provider packet trace or a deployment receipt.
+Actual device verification remains required after authorized deployment.
 
-A successful pre-end handoff starts a 900 ms guard for duplicate system-originated track commands from MediaSession or media-key events. Playlist selection and ordinary player controls are not removed.
+## Folder placement affinity
 
-Track-change source information is sent to the temporary playback continuity diagnostics while that diagnostic interface remains enabled.
+Admin chooses primary/direct/relay, not a specific storage member. Direct children
+of one immediate parent folder share its first live placement/reservation owner.
+A child folder is a separate affinity unit. Existing objects/reservations define
+affinity; expiry alone is not proof physical bytes are gone. A bound owner that is
+offline/full cannot silently spill, and historical split folders fail closed.
 
-## Lifetime boundaries
-
-The warm standby handoff is permanent core behavior.
-
-The Tesla diagnostic API is temporary, memory-only, and independently retired. Removing the diagnostic endpoint must not remove the permanent handoff module.
-
-## Release gates
-
-The contract is protected by:
-
-- `tests/playback_handoff_smoke.mjs`, which exercises T-200 ms standby-first handoff, measured-clock takeover, false `playing` events, duplicate system-control suppression, and ended fallback;
-- `tests/network_observation_smoke.mjs`, which runs that handoff regression and validates this Wiki page, the MD core contract, and the Wiki sidebar directly from the checkout before image build;
-- `tests/test_playback_continuity_core_contract.py`, which verifies the permanent runtime code contract inside the Web image;
-- the normal Docker Compose, Chromium UI, HTTPS cluster, source, and runtime release gates.
-
-Any change to the 200 ms threshold, standby-first ordering, ended fallback, or system-control deduplication requires matching test and documentation changes.
+See repository docs/audio-continuous-stream.md and
+docs/audits/2026-10-07-audio-sourcebuffer.md for source snippets and reproduction.

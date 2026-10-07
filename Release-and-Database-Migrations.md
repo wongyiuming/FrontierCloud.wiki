@@ -1,145 +1,43 @@
-# Release, Rollback, and Database Migrations
+# Release and Database Migrations
 
-## 1. Canonical branch topology
+> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
 
-FrontierCloud has exactly two canonical branches:
+## Branch and artifact policy
 
-```text
-dev   implementation + complete CI authority
-main  reviewed release history
-```
+Four authorized refs remain: gin_dev -> gin_main and dev -> main. Both are native
+Go artifact profiles, never Python selections. No new branches, force rewriting,
+direct release commits or unapproved consolidation are allowed. After promotion,
+fast-forward its development branch to the merge commit.
 
-Repository policy is strict:
+Release requires the exact merged same-repository source PR, identical reviewed
+tree and newest successful exact source push CI. An old green run is not proof
+for a changed commit. Whole manifests carry both fixed provenance profiles; each
+native peer chooses its own fixed artifact, independent of DB_TYPE.
 
-- do not create feature/fix/release/temporary branches;
-- all engineering changes go directly to the existing `dev`;
-- the only valid PR into `main` is same-repository `dev -> main`;
-- never force-rewrite `dev` or `main`;
-- after a release PR is merged, fast-forward `dev` to the resulting `main` merge commit before further work.
+## CI versus acceptance
 
-The no-new-branch rule is an architecture constraint, not a preference.
+Hosted CI runs lightweight checks only with three-minute parallel job limits.
+Real database/browser/five-node private-CA/race/upgrade/rollback validation runs
+on the development host. See [Engineering and CI](Engineering-and-CI).
+No Python/FastAPI or ten-node mixed-runtime acceptance remains.
 
-## 2. Normal release path
+## Migration safety
 
-```text
-dev change
-   |
-   v
-exact dev push CI
-   |
-   v
-same-repository dev -> main PR
-   |
-   v
-manual review / merge
-   |
-   v
-main release history
-   |
-   v
-runtime release verifier
-   |
-   v
-Admin starts upgrade
-   |
-   v
-Master build/replace
-   |
-   v
-Follower distribution
-   |
-   v
-cluster convergence
-```
-
-Engineering complete, merged to `main`, and deployed/converged are three different states.
-
-Automation must enter this same flow through `POST /api/v1/media/admin/nodes/release/upgrade` (the Admin “upgrade and distribute” action). It must use verified HTTPS plus an Admin session and CSRF token, then wait until the Master and every active Follower report both the target application SHA and target Updater runtime SHA in `success`. Direct Git resets or Compose replacement by external CD bypass the release policy, maintenance gate and cluster convergence protocol.
-
-The retained development environment uses a root-owned reconciliation timer around this API. The timer is only an operator client; the Updater remains the component that fetches, builds, replaces, distributes and records rollback state.
-
-## 3. Why `main` HEAD alone is not enough
-
-A commit being present on `main` is not sufficient proof that it followed the accepted development path.
-
-The release verifier requires:
-
-1. current `main` HEAD is associated with the accepted merged same-repository `dev -> main` PR;
-2. the promoted source `dev` SHA has an exact `push` workflow run;
-3. that exact run completed successfully;
-4. the reviewed `dev` commit tree equals the current `main` tree;
-5. ambiguity, missing evidence, or mismatch fails closed.
-
-The final `main` merge commit and the promoted `dev` commit may have different commit IDs while representing the same source tree. Tree identity is the code-content proof.
-
-## 4. Exact-SHA CI rule
-
-A green older commit does not validate a newer head.
-
-Incorrect:
-
-```text
-SHA A is green
-new commit -> SHA B
-reuse A because the diff is small
-```
-
-Correct:
-
-```text
-final dev SHA B
-    |
-    v
-B gets its own full push CI
-    |
-    v
-PR/release evidence refers to B
-```
-
-The exact-SHA rule applies to both human merge decisions and runtime release verification.
-
-## 5. CI gates
-
-The main GitHub Actions workflow includes gates such as:
-
-```text
-verify-promotion-query
-browser-ui
-test-cluster
-        |
-        +------+
-               v
-          test-compose
-```
-
-### verify-promotion-query
-
-Checks the exact `dev` SHA lookup behavior the release verifier depends on.
-
-### browser-ui
-
-Starts a real application stack and runs Chromium regression coverage for real DOM/browser behavior.
-
-### test-cluster
-
-The CI cluster is fixed at three nodes: one Master, one Direct Follower, and one Relay Follower. The ten-node persistent development topology is validated separately and is not a CI node-count requirement.
-
-Builds a real multi-node HTTPS topology and exercises role fixing, pairing, heartbeats, Storage/transport behavior, cluster control, and Follower acceptance behavior.
-
-### test-compose
-
-Runs/aggregates configuration/frontend syntax, source contracts, unit/runtime tests, edge/security flows, public/Admin flows, and cleanup.
-
-A release candidate must use the successful run for the current final `dev` SHA.
+Default SQLite and optional MySQL share the logical schema. DB_TYPE changes are
+not migrations. Preserve Admin Key, media/IDs, preferences, lyric relations,
+node trust/relationships, IP security, WebRTC observations and recording state.
+Use the native offline migration/preflight tools with independent backups;
+never reset metadata to make a node boot. Historical format compatibility remains
+mandatory, without support for deploying a Python rollback.
 
 ## 6. GitHub release verification
 
 The runtime verifier reads GitHub REST facts for:
 
-- current `main` branch HEAD;
+- current configured release branch HEAD;
 - PR association/provenance for that main commit;
-- promoted source `dev` SHA;
-- exact dev push workflow run;
+- promoted configured source SHA;
+- exact source push workflow run;
 - source and release commit trees.
 
 ### Optional authentication
@@ -173,7 +71,7 @@ When current GitHub verification is unavailable:
 running business service continues
 cluster state remains observable
 new upgrade authorization is disabled
-rollback may still use local updater history
+rollback still requires persisted history, artifact proof and production ancestry
 ```
 
 External verification availability is not allowed to take down an already-running service, but stale evidence is not allowed to authorize a new release.
@@ -240,7 +138,7 @@ For every required Follower verify:
 
 ```text
 reachable == true
-release_branch == main
+release_branch == configured release branch
 current_sha == target_sha
 release state compatible with successful completion
 ```
