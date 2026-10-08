@@ -276,11 +276,9 @@ Do not manually delete pending-recovery data simply to clear a state.
 
 ## 14. Catalog/cache consistency
 
-Redis generation catalogs cache expensive scans and sorts. Mutable catalog APIs revalidate at the HTTP layer so a successful Admin path/visibility/priority mutation appears promptly.
+The 2026-10-08 development repair uses a bounded process-local cache, not Redis catalogs. See [Architecture](Architecture#12-catalog-and-cache-consistency) for TTL, limits, SQL commit generation and managed-filesystem invalidation. This corrects a stale description; the repair still requires release/deployment before production benefits.
 
-Mutations invalidate the relevant server-side generation.
-
-Cache invalidation is fail-soft **after** durable commit. A Redis failure after a committed mutation is logged and allowed to recover through TTL/generation behavior; it must not turn a committed business mutation into a client-visible false failure.
+Mutable catalog APIs revalidate at the HTTP layer. Public and Admin hidden views never share entries. Committed path/visibility/priority mutations invalidate native generation without a Redis post-commit dependency; errors are not cached. Offline SQL/filesystem maintenance requires the runtime fence and restart, never simultaneous independent writes.
 
 ## 15. Lyrics hierarchy
 

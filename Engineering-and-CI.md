@@ -61,6 +61,41 @@ hosted CI. Playback regression includes natural 07-to-08, append/remove
 serialization, silent exact-offset retries, abort and in-place waiting.
 Optional private media fixtures must not enter Git.
 
+## Test inventory and proof (2026-10-08)
+
+The earlier 76/77 figure describes lightweight Python unittest execution only,
+not all tests/ files or backend acceptance. Before this repair, discovery had 83
+cases: 77 executed passes and a class-level skip hiding six Gin HTTP cases.
+Go had 144 files / 304 top-level test functions, with additional subtests;
+five JS smoke scripts, real browsers and five-node gates are separate scopes.
+These historical inventory counts are not this candidate's execution results.
+
+Use scripts/test_inventory.py for current definitions. The native source keeps
+docs/legacy-test-ledger.csv with all 552 identifiers from frozen old main
+7e7b53b144eb134759af5f7ee03b605e4c9c6180. The deleted-file subset held 477
+definitions. Four cache contracts have explicitly adapted replacements;
+Five audio-profile tests formerly existed only as module-level pytest functions;
+unittest never selected them. They now execute as class methods with unchanged
+assertions. Remaining 543 ledger rows require assertion review. Matching names/counts do not certify
+equivalence. No runnable FastAPI tests are restored.
+
+Current lightweight discovery has 95 cases: 89 execute here, and six Gin HTTP
+cases require the actual binary/Redis/database fixtures and run separately for
+each supported store. Definition inventory and executed counts remain distinct.
+The repaired native inventory is 147 Go test files / 317 top-level Test functions,
+including the Master cache/SQL facts/fresh role/recovery-fence regression.
+
+Save Go -json events. scripts/check_test_evidence.py rejects failures and
+missing/skipped mandatory --require package::TestName gates, and labels nested
+pass events separately. A successful unit run can skip Redis/Engine/fleet gates;
+class skips and unselected external gates must be reported explicitly.
+
+The development repair includes real Redis hard-budget tests, non-queuing
+password work, captcha outline/no-plaintext checks, cache hit/TTL/bounds,
+SQL-commit/rollback invalidation and actual Gin visibility mutation checks.
+Prior candidate acceptance does not prove these new changes. See the source's
+docs/validation-and-promotion.md for the complete gate map and latest receipt.
+
 ## Documentation ownership
 
 README is the entry point; ARCHITECTURE defines invariants; CONTRIBUTING defines

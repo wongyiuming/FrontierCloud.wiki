@@ -17,7 +17,47 @@ The current review covers functionality, performance, security and audit behavio
 
 No P0 was demonstrated in the reviewed scope. That statement is bounded evidence, not a claim that the project is vulnerability-free. The repository report records each finding, reproduction, repair and remaining limitation.
 
-## Current native acceptance (2026-10-07)
+## Development repairs (2026-10-08; not deployed)
+
+On top of reviewed native release 3345782, gin_dev repairs captcha answer
+disclosure and unbounded password admission, restores bounded catalog caching,
+updates Web/Updater builders to Go 1.26.8 and patches dependencies. Default Redis
+is bounded with noeviction. No Admin-Key bypass was demonstrated; the old Go
+HTTP/2 DoS finding requires a malicious trusted peer. Production remains on its
+previous published binaries until separately authorized release/deployment.
+
+Real MySQL business and Redis account/API/process checks passed, as did real Gin
+HTTP on SQLite (6) and MySQL (6). Lightweight Python discovery has 95 cases:
+89 execute without native fixtures and the six-case HTTP class is reported
+separately. All five JS smoke entry points and static JS syntax passed. Actual
+Compose checks cover both store selections, including Redis's exact 256 MiB
+container / 128 MiB maxmemory / noeviction contract. Full Go race/unit execution
+has saved JSON events: final unit 28 passed packages / 605 test-pass events /
+14 test skips; real-Redis/Compose race 28 packages / 614 test-pass events / five
+test skips. Nested events are not top-level test definitions, overlapping runs
+must not be summed, and no-test package skips are reported separately. The five
+race skips are one subprocess fixture helper and four real Engine/fleet/updater
+gates, not hidden acceptance passes.
+
+govulncheck v1.8.0 source and both binary scans found zero reachable
+vulnerabilities / zero vulnerable imported packages. One module-level warning
+remains for unused x/crypto/openpgp
+[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932), which has no fixed version;
+the application uses scrypt, not OpenPGP. Do not claim all module alerts vanished.
+
+The frozen source ledger has 552 original test identifiers: four reviewed,
+explicitly adapted cache replacements and five unchanged audio-profile assertion
+sets moved into unittest discovery. Remaining 543 rows await assertion review;
+matching test totals cannot prove historical business coverage.
+
+This targeted repair did not rerun full five-node whole-release upgrade/rollback,
+real Updater Engine replacement/default bootstrap or real Chromium gates. Prior
+acceptance below is evidence for its recorded source, not the new candidate.
+Source/docs repairs are not proof of hosted CI, PR merge or production rollout.
+See the native source's docs/audits/2026-10-08-native-repairs.md and
+[Engineering and CI](Engineering-and-CI) for scopes and promotion gates.
+
+## Prior fixed-source native acceptance (2026-10-07)
 
 The fixed candidate `6364c1501d4b9d87547d157fee668f14bf69ba0a` passed bounded
 external acceptance on the development host: Go race/business tests against

@@ -11,6 +11,12 @@ Gin/Go runs Web, initialization, migration and the restricted updater. Redis,
 Nginx, coturn and browser HTML/CSS/JavaScript retain their roles. Python sources
 are kept only to compare syntax, without runnable support or deployment permission.
 
+As of the 2026-10-08 audit, use the reviewed gin_main native release line.
+GitHub still defaults to historical main; main/dev have not been consolidated
+and their old Python deployment recipes are unsupported. The security/cache/test
+repairs described in [Audit and Validation](Audit-and-Validation) are development
+changes, not already-deployed production changes.
+
 ## Navigation
 
 - [Architecture](Architecture)

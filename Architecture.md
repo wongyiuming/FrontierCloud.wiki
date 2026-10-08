@@ -38,7 +38,7 @@ FrontierCloud is designed for a one-core VPS. Product requests may stream bounde
 | Nginx | HTTP/HTTPS entry, static delivery, proxying, maintenance mode, edge/IP enforcement, internal route limits |
 | Web | Gin business API, Admin, media/catalog logic, cluster control, lyrics, playback, observability |
 | SQLite / MySQL | Durable business facts, media catalog, relationships, audit, schema generation/migrations |
-| Redis | Runtime catalog cache and coordination data; not the sole durable source of business truth |
+| Redis | Sessions, atomic request admission and coordination; not the durable business store |
 | Updater | Web-managed upgrade/rollback, image build/replace, cluster release coordination |
 | STUN / Coturn | Required WebRTC network observation |
 | media-init / secrets-init | Data-tree permissions and persistent runtime-secret initialization |
@@ -131,7 +131,7 @@ Admin uploads select a **site type**, never a concrete Follower:
 - `direct` -> eligible Direct Followers;
 - `relay` -> eligible Relay Followers.
 
-For Direct/Relay, placement considers all members of the requested type that are storage-enabled, online, writable, and large enough. Selection prefers lower current `(used + reserved) / allocated` pressure and then more available bytes.
+For Direct/Relay, placement first preserves an immediate folder's existing owner. New folders consider all members of the requested type that are storage-enabled, online, writable, and large enough, preferring lower `(used + reserved) / allocated` pressure and then more available bytes. Child folders are independent. An existing owner becoming unavailable/full causes a conflict; it does not silently split the folder across members. Historically split folders require explicit repair, not arbitrary placement.
 
 Selection and durable upload reservation are serialized by the storage write lock so concurrent Admin sessions observe current reservations.
 
@@ -220,9 +220,9 @@ A lyric upload succeeds only after both file publication and managed-object regi
 
 ## 12. Catalog and cache consistency
 
-Redis generation-based catalogs cache expensive scans/sorts. Mutable catalog HTTP surfaces revalidate so successful Admin mutations are visible promptly, while server-side generation caches prevent unnecessary filesystem/MySQL work.
+The 2026-10-08 development repair restores a bounded process-local catalog cache; this is not a claim that the previous production release already implemented the old Redis-cache description. MEDIA_CATALOG_CACHE_TTL defaults to 300 seconds, accepts 0..86400, and zero disables it. Limits are 64 entries, 8 MiB accounted bytes and 1 MiB per entry.
 
-Mutations that change paths, visibility, priority, or catalog membership invalidate the relevant generation. Cache invalidation is fail-soft **after** a durable business commit: a Redis failure is logged and TTL recovery remains available rather than turning a committed mutation into a false client failure.
+All domain repositories from one selected SQL Store share a generation advanced after successful changing commits. Managed filesystem mutation fences clear catalogs. A fill racing a SQL commit is not published; errors are not cached. Role/kind/path/hidden scope keys are isolated, returned arrays and lyric flags are cloned, and session ordering is applied to the clone. Readiness, role and stream authorization remain fresh checks. Restart clears this non-durable cache. Independent live SQL/filesystem writers are prohibited; offline tooling first closes the native runtime fence.
 
 ## 13. Heartbeat and Backup separation
 
@@ -267,8 +267,10 @@ The Updater handles validation, image build, local replacement, Follower distrib
 
 ## 16. Repository topology is architecture
 
-Authorized provenance pairs are gin_dev -> gin_main and dev -> main. Both deploy
-Go only. Do not create new branches or force-rewrite canonical history.
+Authorized provenance pairs are gin_dev -> gin_main and dev -> main; policy
+permits only native Go artifacts. Actual historical main/dev still contain the
+unsupported Python baseline, so they are not native deployment targets until
+separately authorized consolidation. Do not create new branches or force-rewrite canonical history.
 Consolidation requires a separate owner decision. After a reviewed promotion,
 fast-forward the corresponding development branch to its merge commit.
 

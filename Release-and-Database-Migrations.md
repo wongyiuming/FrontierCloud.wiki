@@ -4,8 +4,10 @@
 
 ## Branch and artifact policy
 
-Four authorized refs remain: gin_dev -> gin_main and dev -> main. Both are native
-Go artifact profiles, never Python selections. No new branches, force rewriting,
+Four authorized refs remain: gin_dev -> gin_main and dev -> main. They are fixed
+provenance profiles, never runtime selections. As of the 2026-10-08 audit,
+historical main/dev and GitHub's default main are not native deployment targets;
+their old Python recipes are unsupported. No new branches, force rewriting,
 direct release commits or unapproved consolidation are allowed. After promotion,
 fast-forward its development branch to the merge commit.
 
@@ -20,6 +22,25 @@ Hosted CI runs lightweight checks only with three-minute parallel job limits.
 Real database/browser/five-node private-CA/race/upgrade/rollback validation runs
 on the development host. See [Engineering and CI](Engineering-and-CI).
 No Python/FastAPI or ten-node mixed-runtime acceptance remains.
+
+## Current promotion sequence
+
+1. Fast-forward existing gin_dev to the preceding gin_main merge; implement
+   coherent fixes/tests/docs on gin_dev, never directly on gin_main.
+2. Validate the fixed source on the development host with isolated, serial,
+   resource-capped SQLite/MySQL/Redis/native/fleet/updater/browser gates.
+3. When authorized, push that source SHA and run bounded three-minute source CI.
+4. When authorized, review and merge same-repository gin_dev -> gin_main PR.
+   Verify exact PR, newest source push CI, and identical reviewed/release tree.
+5. Deployment is a separate authorization. The native upgrade flow normally
+   builds allowlisted immutable Git archives on each node, checks provenance,
+   journals/drains/swaps and verifies readiness. It is not a central precompiled
+   artifact distribution promise. Check actual component SHAs after rollout.
+6. Preserve recovery evidence and synchronize gin_dev to the release merge.
+
+Full validation is not replaced by lightweight CI; a Wiki update does not
+publish application source or deploy production. Consolidation into main/dev or
+changing GitHub's default branch needs a separate owner decision.
 
 ## Migration safety
 

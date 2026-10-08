@@ -184,7 +184,7 @@ An item can be directly hidden or effectively hidden by an ancestor.
 
 If Admin says an item is hidden by its parent, unhiding the child alone cannot make it public. Change the ancestor visibility through the supported Admin path.
 
-If the public catalog appears stale after a successful visibility/path/priority mutation, first force browser revalidation/cache refresh; the server-side Redis catalog uses generation invalidation and TTL recovery.
+If the public catalog appears stale after a successful visibility/path/priority mutation, first verify the actual runtime SHA and browser revalidation. The 2026-10-08 development repair uses process-local SQL commit generation and filesystem-fence invalidation, not Redis catalogs. Do not flush Redis sessions or edit managed files to hide a stale-cache bug. MEDIA_CATALOG_CACHE_TTL=0 disables the repaired cache after a normal configuration restart.
 
 ## 13. Directory priority does not appear to apply
 

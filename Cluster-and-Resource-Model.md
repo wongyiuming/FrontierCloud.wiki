@@ -195,7 +195,9 @@ For `direct` / `relay`, the user does not name a concrete member. FrontierCloud 
 - writable;
 - large enough logically and physically.
 
-Placement prefers:
+Existing immediate folders retain their persisted owner; new child folders are
+independent. An unavailable/full owner or historically split folder fails closed
+instead of silently redistributing its files. New-folder placement prefers:
 
 1. lower `(used + reserved) / allocated` pressure;
 2. more available bytes as a tie-breaker.

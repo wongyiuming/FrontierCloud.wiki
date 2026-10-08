@@ -18,6 +18,9 @@ Production Web is a single native Go process. Do not horizontally replicate it b
 
 For a fresh HTTP Standalone, build exact committed native source (never apply this blindly to existing data):
 
+Select a reviewed gin_main native release first. Historical main/dev and the
+GitHub default main are not supported deployment targets pending consolidation.
+
 ```bash
 export FRONTIERCLOUD_REVISION="$(git rev-parse HEAD)"
 bash scripts/build-native-images.sh "$FRONTIERCLOUD_REVISION"
@@ -121,6 +124,25 @@ Owns Web-managed release build/replace, upgrade, rollback, maintenance state, an
 ### mysql / redis
 
 SQLite stores durable business and cluster facts by default; MySQL is the sole alternative. Redis is runtime cache/coordination and is not the sole durable store for business truth.
+
+The 2026-10-08 development security repair uses Go 1.26.8 for both Web and
+Updater builds. Rebuild the actual binary to replace embedded vulnerable Go
+1.26.0; changing an image label is insufficient. x/crypto and quic-go dependency
+patches are included, without adding QUIC or SSH product services.
+
+The repaired default Redis is capped at 128 MiB maxmemory / 256 MiB container,
+with noeviction. Security-counter/session eviction is not a safe pressure fix;
+write refusal fails account admission closed. Credential admission is atomic:
+60/min globally, 20/min IP/action, 10/min normalized account/action. Captcha
+creation is independently capped at 200/min globally and 20/min IP. Correct
+captchas do not bypass budgets. Only one password calculation may run; busy
+requests immediately receive 429 + Retry-After. Outline SVG removes plaintext
+answer disclosure but is not claimed to resist OCR.
+
+MEDIA_CATALOG_CACHE_TTL defaults to 300 seconds (0 disables, max 86400) for
+the repaired bounded process-local catalog cache. See [Architecture](Architecture).
+These are development repairs pending application promotion/deployment, not a
+claim that already-running production binaries have changed.
 
 ### nginx
 
@@ -270,7 +292,7 @@ Admin media upload starts with **no site type selected**. The operator must expl
 - `direct` — eligible Direct Followers;
 - `relay` — eligible Relay Followers.
 
-The operator does not choose a specific Follower for Direct/Relay. FrontierCloud chooses among ready members of the selected type using current allocation pressure, reservations, physical availability, health, and writable state.
+The operator does not choose a specific Follower for Direct/Relay. An existing immediate folder keeps its owner and fails closed when that owner is unavailable/full. A new immediate folder independently chooses among ready members of the selected type using allocation pressure, reservations, physical availability, health, and writable state. Child folders are separate affinity units.
 
 ## 13. Lyrics paths
 
