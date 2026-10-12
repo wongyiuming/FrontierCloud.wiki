@@ -1,24 +1,5 @@
 # FrontierCloud Wiki
 
-## Final recoverable Python edition
-
-The final release preserves runnable FastAPI/Python `main` and `dev`.
-Source `ce6c539523a1cad4dfdd6e7c56c215704ff210cf` and reviewed main `3b64bd80b8ee519d0cfc9d47c3c105952cd11cca` share tree `fc26b2e0d653df04b8d9877b09f87fddf76eddc3`.
-Complete exact-source CI/native acceptance, frozen image save/load and
-a fresh isolated restoration passed. Product image history was audited
-without fixture CA or persistent deployment secrets.
-
-Download [the eight verified recovery files](https://github.com/wongyiuming/FrontierCloud/releases/tag/python-final-2026-10-12), check
-`SHA256SUMS` and follow `RESTORE.txt`. The Git bundle retains historical
-Gin tips as `refs/archive/gin_main` and `refs/archive/gin_dev`; only
-`main` and `dev` remain active. Restore private databases, certificate
-state and node identities separately with the operator backup tool.
-Repository archival is reversible in GitHub Settings; the frozen source
-and images work independently of reactivation. DNS-01 and direct
-Gin/Python database interchange are unsupported.
-
-
-
 FrontierCloud is a self-hosted media browsing, playback, karaoke, cluster-storage, backup, and administration system. FastAPI provides the business/control plane, native browser JavaScript provides the UI, and Docker Compose runs Web/API, Nginx, SQLite (or optional MySQL), Redis, certificate-agent, and STUN.
 
 This Wiki documents the **current implementation**, not aspirational architecture. The project has changed quickly, so treat repository code, `ARCHITECTURE.md`, `CONTRIBUTING.md`, and exact-SHA CI as the final authority when a page and code disagree.
