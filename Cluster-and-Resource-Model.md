@@ -1,8 +1,5 @@
 # Cluster and Resource Model
 
-> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
-
-
 ## 1. Node roles
 
 FrontierCloud nodes can be:
@@ -25,7 +22,7 @@ The single business authority in a cluster. It owns:
 - playback and sorting business facts;
 - karaoke user/recording business state;
 - node desired configuration;
-- release coordination;
+- encryption grant authority;
 - Admin audit state.
 
 ### Follower
@@ -195,9 +192,7 @@ For `direct` / `relay`, the user does not name a concrete member. FrontierCloud 
 - writable;
 - large enough logically and physically.
 
-Existing immediate folders retain their persisted owner; new child folders are
-independent. An unavailable/full owner or historically split folder fails closed
-instead of silently redistributing its files. New-folder placement prefers:
+Placement prefers:
 
 1. lower `(used + reserved) / allocated` pressure;
 2. more available bytes as a tie-breaker.

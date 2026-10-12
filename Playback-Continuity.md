@@ -1,74 +1,108 @@
 # Playback Continuity
 
-> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
+Background music continuation is a core FrontierCloud business contract. The current design is music-only and uses one browser media session instead of handing playback from one media element to another.
 
-## One MP3 browser session
+## Continuous audio model
 
-Compatible MP3 uses one media element, one MediaSource and one audio/mpeg
-SourceBuffer in sequence mode. Natural track boundaries update business state,
-lyrics, title, MediaSession and accounting without src/load replacement.
-Video keeps its separate single-resource lifecycle.
+For compatible music, FrontierCloud uses:
 
-The old T-200ms timer, warm standby, audible bridge and takeover design are
-retired. Do not reintroduce them. Unsupported MSE initialization and manually
-selected non-MP3 files retain the single-track fallback.
+```text
+one audio player
+-> one MediaSource
+-> one audio/mpeg SourceBuffer
+-> SourceBuffer.mode = sequence
+-> A | B | C | ...
+```
 
-## Bounded buffering and serialized mutation
+Crossing a song boundary changes the visible track, lyrics, metadata, and accounting, but it does not intentionally change `src`, call `load()`, or start a second media element.
 
-The current track and one logical look-ahead are kept in a bounded window.
-Capacity checks backpressure appends around 30 seconds ahead of the media clock;
-this is not two fully downloaded songs. First append is 64KiB, regular batches
-512KiB, with timed flush for slow delivery. Old ranges are pruned after a boundary.
+The old T-200 ms warm-standby/bridge/takeover design is retired. It must not be restored as a fallback behind the continuous-stream core.
 
-appendBuffer and remove share one serialized queue held through updateend.
-A prior waitUpdateEnd is insufficient if asynchronous capacity waiting yields
-to timeupdate cleanup.
+## Supported continuous format
 
-## Must wait, never skip a recoverable interruption
+The first compatibility profile is deliberately strict: MP3 delivered as `audio/mpeg`, with browser MSE support for that MIME type.
 
-Network/read failure retains the unfinished track and retries its exact delivered
-byte offset, with 350ms-to-3000ms bounded backoff and no retry-count auto-skip.
-Already buffered audio may continue until exhausted; then it waits in place.
-Finite buffering cannot mask an arbitrarily long outage.
+Existing M4A, FLAC, and WAV resources are not rewritten. They remain available for manual single-track playback, are marked in the playlist as continuous-stream incompatible, and are skipped by automatic continuation.
 
-206/Content-Range, total size and strong ETag/If-Range where available prevent
-concatenating changed media. Deliberate user selection aborts old work.
-Decoder/state errors hold the session for diagnosis, not a fake partial success.
-No runtime interruption yellow row is added. Static format incompatibility
-labels are a different MP3-only profile contract.
+FrontierCloud performs no hidden transcoding. If a file is normalized by an external tool or service, the administrator uploads the normalized result through the normal Admin workflow.
 
-## Why an apparently song-specific failure occurred
+## Resource limits
 
-The 2026-10-07 investigation used original 07/08 fixtures. Shared batch/capacity
-code receives different frame lengths, bitrates and durations, so the same pair
-can repeatedly create the same event interleaving. Natural 07-to-08 needs old
-range cleanup; direct selection starts a fresh buffer.
+The browser streams existing resource responses into the SourceBuffer. FrontierCloud does not build a physical album file and does not create a server-side continuous-media cache.
 
-Old code reported 08 complete after only about 32 seconds when remove overlapped
-append. Disabling cleanup alone, selecting 08 first, and the corrected serialized
-queue each produced its full approximately 242 seconds. Permanent no-cleanup is
-not the fix because long playlists would retain unbounded history.
+The initial implementation keeps only a small logical window: the active compatible track plus one look-ahead compatible track. Old buffered ranges are removed after the next track becomes active.
 
-An injected 131072-byte disconnect and eight-second 503 outage held unfinished
-08, silently resumed that offset and completed. This controlled accelerated
-browser evidence is not a mobile-provider packet trace or a deployment receipt.
-Actual device verification remains required after authorized deployment.
+No FFmpeg, runtime transcoder, new derived-media volume, or continuous-media database is part of this feature.
 
-The repair was deployed to the production Master on 2026-10-07 in genuine
-reviewed native release `3345782bc318f718b665ba6f61b1551fc5135de3`.
-Verified public HTTPS returned both player scripts byte-identical to the exact
-published Git blobs. All three nodes completed the normal release transaction.
-Reload the page before retesting: deployment cannot replace an already running
-old in-memory player. The original-file experiments establish this specific
-race; they do not prove that every mobile interruption has the same cause.
+## Playback performance guardrails
 
-## Folder placement affinity
+MSE continuity is a production business path, so continuity must not trade away normal player usability.
 
-Admin chooses primary/direct/relay, not a specific storage member. Direct children
-of one immediate parent folder share its first live placement/reservation owner.
-A child folder is a separate affinity unit. Existing objects/reservations define
-affinity; expiry alone is not proof physical bytes are gone. A bound owner that is
-offline/full cannot silently spill, and historical split folders fail closed.
+P0 contracts are:
 
-See repository docs/audio-continuous-stream.md and
-docs/audits/2026-10-07-audio-sourcebuffer.md for source snippets and reproduction.
+- the visible duration belongs to the current song and must not grow as more MSE bytes are buffered;
+- the current song owns a write-once presentation duration: once a valid MP3 duration estimate is available it is latched and later MSE timeline growth cannot replace it;
+- if no early estimate is available, the UI waits for one completed-segment fallback value rather than reading the active `HTMLMediaElement.duration` or `MediaSource.duration`;
+- fetch chunks are coalesced into bounded SourceBuffer writes instead of one append/update cycle per network chunk;
+- startup uses a small first append, while later appends use larger batches to reduce main-thread churn;
+- compatible MP3 playback does not force `cache: no-store`;
+- an all-MP3 playlist must use the normal single render path without a second per-row warning-decoration scan;
+- incompatible-item warning DOM work happens only when a warning actually exists.
+
+Current batch targets are 64 KiB for the first append and 512 KiB thereafter.
+
+## Media-folder placement affinity
+
+Admin still asks only for `primary`, `direct`, or `relay`; it never asks for a concrete storage member.
+
+The immediate parent folder of a media file is now the placement-affinity unit. The first upload into an empty folder uses the existing fair placement algorithm. Later direct-child media files in that same folder stay on the same physical member.
+
+Nested media folders are independent placement units. For example:
+
+```text
+music/Artist/Disc-1/* -> Direct A
+music/Artist/Disc-2/* -> Direct B
+```
+
+The first upload into `Disc-2` can independently choose the least-pressured ready Direct member.
+
+A bound folder never spills to another member when its owner is offline, read-only, missing, or full. The upload fails instead. Changing site type for an already-bound folder also fails.
+
+Historical folders that are already split across several members are not migrated automatically. New uploads into such folders fail closed until the historical placement is intentionally resolved.
+
+## Video isolation
+
+Video is not part of this continuity architecture. Video pages do not load the audio continuous-stream core. Their normal end-of-media behavior remains unchanged.
+
+## Failure behavior
+
+If the browser does not support the MP3 MSE profile, or a continuous session cannot initialize, FrontierCloud falls back to the existing single-track audio path. This degradation must never make otherwise playable media unavailable.
+
+If an individual candidate track cannot enter the continuous buffer, that track is marked/skipped and the user receives a visible notice.
+
+## Unbuffered seeking
+
+A seek inside the buffered range moves the media clock directly. A seek beyond that range must not be clamped to the current buffered edge: FrontierCloud restarts the same logical track and requests an open-ended byte range near the requested time. The estimated byte position is aligned backward with a short MP3 decode lead, then the player moves to the exact requested local time as soon as that point enters the new buffer.
+
+The playing/paused state and business-track identity are preserved during this restart. Transient transfer failures remain silent; retries continue from the explicit Range base plus bytes already received.
+
+## Release gates
+
+CI protects the following core rules:
+
+- no T-200 ms handoff, standby Deck, or bridge remains;
+- one audio MediaSource and one sequence SourceBuffer implement compatible continuity;
+- no normal `endOfStream()` boundary is created between songs;
+- seeking outside the current buffer issues an HTTP Range request instead of clamping to the buffered edge;
+- retrying a ranged seek retains its initial byte offset;
+- continuous playback is MP3-only in the first profile;
+- active-song presentation duration is write-once and never derives from the growing MSE/native duration timeline;
+- SourceBuffer writes are batched instead of one append per fetch chunk;
+- all-MP3 catalogs skip the warning-decoration DOM pass;
+- incompatible audio is visibly skipped for auto-next but remains manually playable;
+- video does not load the audio continuity module;
+- immediate-parent folder affinity is enforced for new uploads;
+- nested folders are independently balanced;
+- a bound folder cannot spill to another member.
+
+See `docs/audio-continuous-stream.md` in the repository for the complete engineering contract.

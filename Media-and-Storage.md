@@ -1,11 +1,8 @@
 # Media Catalog and Storage Placement
 
-> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
-
-
 ## 1. Authoritative catalog
 
-The Master MySQL global catalog is the authoritative mapping between logical media and physical storage placement.
+The Master SQL global catalog is the authoritative mapping between logical media and physical storage placement.
 
 Core tables include:
 
@@ -108,7 +105,7 @@ Playback and download resolve the current placement and use Local, Direct, or Re
 
 ## 5. Admin upload site types
 
-Admin no longer asks the user to pick a concrete Storage Follower. The site selector starts empty and the operator explicitly chooses:
+Admin does not ask the user to pick a concrete Storage Follower. The site selector starts empty and the operator explicitly chooses:
 
 ```text
 primary
@@ -122,17 +119,17 @@ Master Local, Local transport.
 
 ### direct
 
-Any eligible Direct Follower.
+An eligible Direct Follower.
 
 ### relay
 
-Any eligible Relay Follower.
+An eligible Relay Follower.
 
-For Direct/Relay, the actual member is selected by FrontierCloud.
+For Direct/Relay, the physical member is selected by FrontierCloud according to the media-folder affinity contract below.
 
-## 6. Placement requirements
+## 6. Placement requirements and media-folder affinity
 
-A candidate must be:
+A candidate member must be:
 
 - in the requested site type;
 - storage-enabled;
@@ -142,6 +139,10 @@ A candidate must be:
 - large enough after current reservations;
 - physically able to hold the incoming object.
 
+### Empty media folder
+
+The immediate parent of a media file is the placement-affinity unit. When that folder has no active/pending media and no unreconciled upload reservation, the first reservation uses normal fair placement.
+
 Selection prefers lower:
 
 ```text
@@ -150,7 +151,43 @@ Selection prefers lower:
 
 and then more available bytes.
 
-Selection and durable upload reservation run under the storage write lock so concurrent Admin sessions do not all consume the same apparent free capacity.
+Selection and durable upload reservation run under the same storage write lock so concurrent Admin sessions cannot place sibling files onto different members before the first reservation becomes visible.
+
+### Bound media folder
+
+Once a direct child media object or a live reservation exists, the folder is bound to that storage member. Later direct-child uploads stay on the same physical member even if another same-type member is less loaded.
+
+Example:
+
+```text
+music/Artist/Disc-1/01.mp3
+music/Artist/Disc-1/02.mp3
+```
+
+Both files must share one storage member.
+
+The binding is derived from existing `global_media_objects` and unexpired upload reservations. FrontierCloud does not add a separate folder-to-node mapping table.
+
+A bound folder never silently spills to another member. If the owner is offline, missing, read-only, or lacks capacity, the new upload fails. If the operator chooses a different site type from the existing folder owner, the upload also fails rather than moving data or ignoring the selected type.
+
+### Nested child folder
+
+A child media folder is an independent affinity unit and is allowed to make a fresh fair-placement choice on its first reservation.
+
+For example:
+
+```text
+music/Artist/Disc-1/* -> Direct Follower A
+music/Artist/Disc-2/* -> Direct Follower B
+```
+
+The common ancestor does not force both child folders onto one member.
+
+### Historical split folder
+
+Older data may predate this rule. If the same immediate media folder is already spread across more than one storage member, FrontierCloud does not migrate those files automatically. New uploads into that split folder fail closed so the inconsistency cannot grow.
+
+This is an upload-placement constraint. It does not change the per-object ownership model and does not introduce Follower-to-Follower storage transfer.
 
 ## 7. Capacity semantics
 
@@ -193,6 +230,8 @@ transport
 remain the authoritative facts.
 
 A missing transport for local/Standalone historical content is treated as primary/local presentation rather than forcing a migration.
+
+The media-folder affinity rule also does not migrate historical split folders. It only prevents future reservations from silently extending a split placement.
 
 ## 9. Directory priority
 
@@ -251,7 +290,7 @@ Cross-member folder rename owns the exclusive fence from preflight through commi
 
 Durable reservations and `pending_delete` rows remain database fences after the short in-process shared section ends.
 
-Because this lock is process-local, production Web must run a single native Go process.
+Because this lock is process-local, production Web must run a single ASGI worker.
 
 ## 12. Visibility inheritance
 
@@ -276,9 +315,11 @@ Do not manually delete pending-recovery data simply to clear a state.
 
 ## 14. Catalog/cache consistency
 
-The 2026-10-08 development repair uses a bounded process-local cache, not Redis catalogs. See [Architecture](Architecture#12-catalog-and-cache-consistency) for TTL, limits, SQL commit generation and managed-filesystem invalidation. This corrects a stale description; the repair still requires release/deployment before production benefits.
+Redis generation catalogs cache expensive scans and sorts. Mutable catalog APIs revalidate at the HTTP layer so a successful Admin path/visibility/priority mutation appears promptly.
 
-Mutable catalog APIs revalidate at the HTTP layer. Public and Admin hidden views never share entries. Committed path/visibility/priority mutations invalidate native generation without a Redis post-commit dependency; errors are not cached. Offline SQL/filesystem maintenance requires the runtime fence and restart, never simultaneous independent writes.
+Mutations invalidate the relevant server-side generation.
+
+Cache invalidation is fail-soft **after** durable commit. A Redis failure after a committed mutation is logged and allowed to recover through TTL/generation behavior; it must not turn a committed business mutation into a client-visible false failure.
 
 ## 15. Lyrics hierarchy
 
@@ -308,8 +349,8 @@ Admin supports uploading a folder of LRC files while preserving supported relati
 
 The lyric relation browser can browse both sides hierarchically and displays recursive file counts:
 
-- lyric folders -> a localized `N lyric files` count;
-- music folders -> a localized `N tracks` count.
+- lyric folders -> `N 份歌词`;
+- music folders -> `N 首曲目`.
 
 `lyrics/default.lrc` is excluded from user-visible lyric counts.
 
@@ -383,3 +424,24 @@ If catalog and bytes disagree, first investigate:
 - a database/filesystem restore from different recovery points.
 
 Do not immediately edit tables or move/delete managed files by hand. Restore a consistent business/data recovery point when necessary.
+
+## Browser encryption and upload recovery
+
+Each file/folder selection requires a fresh explicit `plain` or `encrypted`
+choice. Standard chunked AES-GCM protects bytes before they leave the browser;
+failure never silently retries as plaintext. The backend stores ciphertext and
+checks capability, hash, size, ownership and durable encryption identity.
+Deletion preserves a key/nonce reuse tombstone; rename preserves file identity.
+Local, Direct and Relay media use the same versioned browser contract.
+
+Timeouts select stale upload candidates, rather than granting permission to
+delete. Whole-writer kernel leases protect active streams and finalization.
+Authenticated Storage reconciliation may prove incomplete objects cleared or
+complete objects ready for recovery. A timeout, offline node or HTTP 404 alone
+never clears ownership.
+
+Priority is bounded to -7..500000 and existing values are inherited. Ties sort by
+canonical path/identity, without per-session randomness. Drag uses the entire
+immediate sibling-scope revision (including hidden/off-page siblings), updates
+only the minimal required collision window, and commits priority plus audit in
+one transaction. A stale scope is rejected and refreshed.

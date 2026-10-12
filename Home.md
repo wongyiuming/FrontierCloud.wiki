@@ -1,43 +1,181 @@
 # FrontierCloud Wiki
 
-> Current policy (2026-10-07): only Gin/Go may deploy. Default Gin + SQLite; alternative Gin + MySQL. Python application sources are non-executable syntax references; Python test/script drivers target Gin only. Development acceptance is five native nodes (one Master, two Direct, two Relay), never mixed Python/Go. Hosted CI is lightweight and capped at three minutes. See [Engineering and CI](Engineering-and-CI).
+## Final recoverable Python edition
 
-FrontierCloud provides media catalogs, continuous MP3 audio, lyrics, karaoke,
-transactional media management and a resource-node cluster. One Master owns
-business truth; Followers supply Storage/Backup over Direct or Relay transport.
-It does not provide dual-Master HA, leader election or automatic failover.
+The final release preserves runnable FastAPI/Python `main` and `dev`.
+Source `ce6c539523a1cad4dfdd6e7c56c215704ff210cf` and reviewed main `3b64bd80b8ee519d0cfc9d47c3c105952cd11cca` share tree `fc26b2e0d653df04b8d9877b09f87fddf76eddc3`.
+Complete exact-source CI/native acceptance, frozen image save/load and
+a fresh isolated restoration passed. Product image history was audited
+without fixture CA or persistent deployment secrets.
 
-Gin/Go runs Web, initialization, migration and the restricted updater. Redis,
-Nginx, coturn and browser HTML/CSS/JavaScript retain their roles. Python sources
-are kept only to compare syntax, without runnable support or deployment permission.
+Download [the eight verified recovery files](https://github.com/wongyiuming/FrontierCloud/releases/tag/python-final-2026-10-12), check
+`SHA256SUMS` and follow `RESTORE.txt`. The Git bundle retains historical
+Gin tips as `refs/archive/gin_main` and `refs/archive/gin_dev`; only
+`main` and `dev` remain active. Restore private databases, certificate
+state and node identities separately with the operator backup tool.
+Repository archival is reversible in GitHub Settings; the frozen source
+and images work independently of reactivation. DNS-01 and direct
+Gin/Python database interchange are unsupported.
 
-As of the 2026-10-08 audit, use the reviewed gin_main native release line.
-GitHub still defaults to historical main; main/dev have not been consolidated
-and their old Python deployment recipes are unsupported. The security/cache/test
-repairs described in [Audit and Validation](Audit-and-Validation) are development
-changes, not already-deployed production changes.
 
-## Navigation
+
+FrontierCloud is a self-hosted media browsing, playback, karaoke, cluster-storage, backup, and administration system. FastAPI provides the business/control plane, native browser JavaScript provides the UI, and Docker Compose runs Web/API, Nginx, SQLite (or optional MySQL), Redis, certificate-agent, and STUN.
+
+This Wiki documents the **current implementation**, not aspirational architecture. The project has changed quickly, so treat repository code, `ARCHITECTURE.md`, `CONTRIBUTING.md`, and exact-SHA CI as the final authority when a page and code disagree.
+
+## Documentation map
 
 - [Architecture](Architecture)
 - [Deployment and Configuration](Deployment-and-Configuration)
 - [Cluster and Resource Model](Cluster-and-Resource-Model)
-- [Media and Storage](Media-and-Storage)
-- [Playback Continuity](Playback-Continuity)
+- [Media Catalog and Storage Placement](Media-and-Storage)
 - [Operations and Troubleshooting](Operations-and-Troubleshooting)
-- [Release and Database Migrations](Release-and-Database-Migrations)
+- [Release, Rollback, and Database Migrations](Release-and-Database-Migrations)
 - [Engineering and CI](Engineering-and-CI)
-- [Command Reference](Command-Reference)
 - [Audit and Validation](Audit-and-Validation)
+- [Bash / SQL Command Reference](Command-Reference)
 
-## Repository and release boundaries
+## Current architecture in one page
 
-Four authorized refs remain: gin_dev -> gin_main and dev -> main. These are
-provenance pairs, not Python/Go selections. New branches and force-rewrites are
-prohibited. Consolidation requires a separate owner decision; merging code is
-not deployment permission. Release artifacts require exact reviewed source/tree
-and newest successful source push CI.
+### One business Master
 
-The Wiki is its own Git repository at FrontierCloud.wiki.git. Do not track
-docs/wiki in the main source repository. Focused engineering contracts/audits
-remain in docs/; ARCHITECTURE.md and CONTRIBUTING.md own cross-cutting policy.
+A FrontierCloud cluster has one business Master. The Master owns:
+
+- the global media catalog;
+- lyrics and lyric relations;
+- playback facts and sorting preferences;
+- karaoke user/recording business state;
+- Admin audit facts;
+- node configuration authority;
+- encryption key grant and audit authority.
+
+Followers are resource nodes. They may provide Storage and/or Backup plus authenticated health/control/data-plane services. They are not secondary business sites.
+
+**Compute Worker is retired.** Historical compatibility tables may remain, but Worker slots, scheduling, job leasing, and product UI are not active features.
+
+### Standalone remains a full single-node mode
+
+A fresh node starts as Standalone. HTTP remains valid for Standalone. Fixing a node as Master or Follower requires certificate-verified HTTPS; a fixed role fails closed if its TLS requirements later disappear.
+
+### The global media catalog is authoritative
+
+The Master records each managed media object's stable identity, logical path, current storage owner, object identity, lifecycle state, and transport. Ownership is not inferred by scanning every Follower filesystem.
+
+```text
+global_media_objects.storage_member_id
+                |
+                v
+cluster_storage_members.member_id
+                |
+                +-- relationship_id --> node_relationships
+```
+
+One logical path identifies one complete object on one storage member. FrontierCloud is not a cross-node chunking filesystem.
+
+### Uploads choose a site type, not a concrete Follower
+
+The Admin upload selector starts empty. The operator chooses:
+
+- `primary` — Master Local / Local transport;
+- `direct` — an eligible Direct Follower;
+- `relay` — an eligible Relay Follower.
+
+For Direct/Relay, FrontierCloud chooses among ready members of that type. Selection prefers lower `(used + reserved) / allocated` pressure and then more available bytes, while respecting health, writable state, logical allocation, reservations, and real physical capacity.
+
+### Managed path mutations are transactional
+
+Folder rename, upload reservation, delete, hide/unhide, and priority changes participate in one mutation-fence model. Folder rename is deliberately narrow: same parent only, real `music`/`vido` directories only, full metadata update, cross-member rollback on failure, and no guessing around active uploads/pending deletes/offline required Followers.
+
+The current mutation fence is process-local, so **production Web must run one ASGI worker**. Multi-worker/horizontal Web execution is unsupported until this lock becomes database/distributed and gains cross-process regressions.
+
+### Lyrics are Master-owned business content
+
+Supported hierarchy:
+
+```text
+lyrics/<file>.lrc
+lyrics/<category>/<file>.lrc
+lyrics/<category>/<subdir>/<file>.lrc
+```
+
+Two directories below `lyrics` is the maximum. Upload, validation, Admin tree/search, download/delete collection, catalog, and relation management enforce the same boundary.
+
+`lyrics/default.lrc` is an internal playback fallback. It is generated/repaired at runtime and excluded from user-visible Admin trees, search, counts, and business lyric-relation counts.
+
+Folder upload preserves supported relative structure. Same-name auto-link matches exact stems, prefers the same relative album path, reports ambiguity rather than guessing, and never overwrites an explicit user-managed lyric relation.
+
+### Backup is recovery, not HA
+
+Backup is asynchronous and independent from heartbeat health. A failed Backup attempt does not turn a successful heartbeat into an offline node. Backup stores bounded, chunked Master business-recovery artifacts with integrity metadata on enabled Backup Followers.
+
+Backup is not live SQL replication, HA storage, automatic Master election, or automatic failover.
+
+### Releases fail closed
+
+The repository has exactly two canonical branches:
+
+```text
+dev   implementation + complete CI authority
+main  reviewed release history
+```
+
+No feature/fix/release/temporary branches are allowed. The only PR into `main` is same-repository `dev -> main`. After merge, `dev` must be fast-forwarded to the resulting `main` merge commit before further work.
+
+A `main` release requires merged `dev -> main` provenance, successful exact promoted `dev` push CI, identical reviewed/main trees and complete native acceptance. Online software upgrades are retired; operators use a backed-up maintenance window.
+
+## Current Admin domains
+
+The final Admin module order is intentional and regression-tested:
+
+1. Media management
+2. Media sorting policy
+3. Lyric relations
+4. Karaoke users
+5. IP security
+6. WebRTC network relations
+7. Nodes
+8. Site access state
+9. Admin Key
+10. Brand Logo
+
+## Important terms
+
+**Standalone**
+
+Single-node full-business mode before a fixed cluster role is chosen.
+
+**Master**
+
+The single business authority and cluster-control authority.
+
+**Follower**
+
+A resource node paired to one Master.
+
+**Storage Member**
+Master Local or an enabled Storage Follower that may own complete media objects.
+
+**Placement**
+The authoritative relation between a logical media object and the storage member that owns its bytes.
+
+**Site Type**
+Admin upload intent: `primary`, `direct`, or `relay`. It is not a concrete member ID.
+
+**Desired / Observed**
+Saved configuration versus state actually confirmed by a Follower.
+
+**Backup Recovery Point**
+A bounded Master business-recovery artifact, not an online replica.
+
+**Schema Generation**
+The formal version of the FrontierCloud MySQL schema.
+
+## Where to start
+
+- New deployment: [Deployment and Configuration](Deployment-and-Configuration)
+- Roles, heartbeat, Storage, Backup: [Cluster and Resource Model](Cluster-and-Resource-Model)
+- Media placement, upload, rename, delete, lyrics: [Media Catalog and Storage Placement](Media-and-Storage)
+- Incident diagnosis: [Operations and Troubleshooting](Operations-and-Troubleshooting)
+- Releases and migrations: [Release, Rollback, and Database Migrations](Release-and-Database-Migrations)
+- Contribution rules and CI: [Engineering and CI](Engineering-and-CI)
+- Ready-to-run diagnostics: [Bash / SQL Command Reference](Command-Reference)

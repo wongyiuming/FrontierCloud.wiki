@@ -1,5 +1,12 @@
 # Offline Follower migration to Gin + SQLite
 
+> Historical Gin migration record. This page records the
+> former Gin transition and updater. For the recoverable Python/FastAPI
+> edition use [Deployment and Configuration](Deployment-and-Configuration)
+> and the [operator recovery guide](https://github.com/wongyiuming/FrontierCloud/blob/main/docs/operator-recovery.md).
+> Python and Gin databases and private node identities are not interchangeable.
+
+
 This is a one-time operator workflow for an existing legacy Follower, not a
 supported Python deployment, an ordinary upgrade, or an `.env` database toggle.
 Keep the original node ID, encrypted private key, upstream credentials,
